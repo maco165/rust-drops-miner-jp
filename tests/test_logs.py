@@ -134,6 +134,17 @@ def test_ordinary_messages_are_not_changed():
         assert logs.mask(text) == text
 
 
+@pytest.mark.parametrize("path", [
+    r"C:\Users\山田 太郎\rust-drops-miner-jp\main.py",
+    r"C:\\Users\\山田 太郎\\rust-drops-miner-jp\\main.py",
+    "c:/users/山田 太郎/rust-drops-miner-jp/main.py",
+])
+def test_windows_user_name_is_masked(path):
+    masked = logs.mask(f'File "{path}", line 1')
+    assert "山田" not in masked and "太郎" not in masked
+    assert "rust-drops-miner-jp" in masked and "main.py" in masked
+
+
 def test_traceback_is_masked(folder):
     logs.set_client(fake_client(user_id=int(USER_ID)))
     try:

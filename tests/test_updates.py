@@ -268,7 +268,9 @@ def test_status_bar(monkeypatch):
         return own + [text for child in widget.winfo_children() for text in texts(child)]
 
     async def main() -> None:
-        settings = MagicMock(tray=False, dark_mode=False, language="日本語", proxy=URL())
+        settings = MagicMock(
+            tray=False, dark_mode=False, language="日本語", proxy=URL(), logging_level=40
+        )
         manager = gui.GUIManager(MagicMock(settings=settings))
         root, status = manager._root, manager.status
         try:

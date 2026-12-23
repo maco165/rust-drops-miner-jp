@@ -53,6 +53,8 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     r"""()\b\d+(?=(?:#|%23)[0-9a-f]{8}-[0-9a-f]{4}-)""",
     # proxy credentials
     r"""(://)[^\s/@]+:[^\s/@]+(?=@)""",
+    # name of the Windows user within a path - it's often the real name of a person
+    r"""(\b[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/))[^\\/:*?"'<>|\r\n]+""",
 )]
 
 _client: Twitch | None = None
