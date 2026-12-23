@@ -26,7 +26,11 @@ exe はまだ配っていないので、ソースから起動します。
 
 ## 使い方 (Windows)
 
-1. [Python](https://www.python.org/downloads/) 3.10 以上と [Git](https://git-scm.com/downloads) を入れます。Python を入れるときは「Add python.exe to PATH」にチェックを付けます
+1. [Git](https://git-scm.com/downloads) と [Python](https://www.python.org/downloads/) 3.10 以上を入れます。Python がまだ無ければ、次の順に入れます
+   1. Python のページの一番上のボタン「Download Python install manager」で取得したファイルを開き、「インストール」を押します
+   2. コマンドプロンプトを開いて `python` と打ちます。最新の Python が自動で入り、`>>>` と出たら閉じます。途中で PATH に追加するか聞かれたら、どちらを選んでもかまいません
+
+   Microsoft Store が開くなど、うまくいかないときは [Python の公式の説明](https://docs.python.org/ja/3/using/windows.html#troubleshooting) を見てください
 2. コマンドプロンプトで取得します
 
    ```
