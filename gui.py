@@ -1664,6 +1664,21 @@ class SettingsPanel:
             variable=self._vars["dark_mode"],
             command=self.update_dark_mode,
         ).grid(column=1, row=irow, sticky="w")
+        # these exist only in this build, so they aren't a part of the translations
+        for name, text in (
+            ("compact", "起動時に小さく表示："),
+            ("taskbar_progress", "タスクバーに進み具合："),
+            ("check_updates", "新しい版を確認："),
+        ):
+            variable = IntVar(master, int(getattr(self._settings, name)))
+            ttk.Label(
+                checkboxes_frame, text=text
+            ).grid(column=0, row=(irow := irow + 1), sticky="e")
+            ttk.Checkbutton(
+                checkboxes_frame,
+                variable=variable,
+                command=partial(self.update_option, name, variable),
+            ).grid(column=1, row=irow, sticky="w")
 
         # proxy frame
         proxy_frame = ttk.Frame(general_center)
@@ -1829,6 +1844,9 @@ class SettingsPanel:
     def clear_selection(self) -> None:
         self._priority_list.selection_clear(0, "end")
         self._exclude_list.selection_clear(0, "end")
+
+    def update_option(self, name: str, variable: IntVar) -> None:
+        setattr(self._settings, name, bool(variable.get()))
 
     def update_dark_mode(self) -> None:
         self._settings.dark_mode = bool(self._vars["dark_mode"].get())

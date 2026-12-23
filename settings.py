@@ -23,6 +23,11 @@ class SettingsFile(TypedDict):
     enable_badges_emotes: bool
     available_drops_check: bool
     priority_mode: PriorityMode
+    # these exist only in this build
+    compact: bool
+    check_updates: bool
+    risk_accepted: bool
+    taskbar_progress: bool
 
 
 default_settings: SettingsFile = {
@@ -37,6 +42,10 @@ default_settings: SettingsFile = {
     "enable_badges_emotes": False,
     "available_drops_check": False,
     "priority_mode": PriorityMode.PRIORITY_ONLY,
+    "compact": False,
+    "check_updates": True,
+    "risk_accepted": False,
+    "taskbar_progress": True,
 }
 
 
@@ -61,6 +70,10 @@ class Settings:
     enable_badges_emotes: bool
     available_drops_check: bool
     priority_mode: PriorityMode
+    compact: bool
+    check_updates: bool
+    risk_accepted: bool
+    taskbar_progress: bool
 
     PASSTHROUGH = ("_settings", "_args", "_altered")
 
