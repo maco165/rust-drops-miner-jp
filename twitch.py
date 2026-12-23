@@ -1249,7 +1249,8 @@ class Twitch:
         watching_channel: Channel | None = self.watching_channel.get_with_default(None)
         if msg_type == "drop-claim":
             if drop is None:
-                logger.error(
+                # NOTE: This isn't an error here - drops for other games are never in the inventory
+                logger.info(
                     f"Received a drop claim ID for a non-existing drop: {drop_id}\n"
                     f"Drop claim ID: {message['data']['drop_instance_id']}"
                 )
@@ -1303,12 +1304,10 @@ class Twitch:
                 "quests_viewer_reward_campaign_earned_emote",  # emote confirmation
                 # badge confirmation?
             ):
+                # NOTE: Don't delete the notification, like the original application does.
+                # It can be about another game, and since that drop isn't going to be claimed here,
+                # the user would lose the reminder to claim it.
                 self.change_state(State.INVENTORY_FETCH)
-                await self.gql_request(
-                    GQL_QUERIES["NotificationsDelete"].with_variables(
-                        {"input": {"id": data["id"]}}
-                    )
-                )
 
     async def get_auth(self) -> _AuthState:
         await self._auth_state.validate()

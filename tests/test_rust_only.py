@@ -170,6 +170,28 @@ def test_only_rust_is_left_when_the_list_has_no_games(settings, monkeypatch):
     assert fake.claimed == ["claim-rust-1"]
 
 
+def test_other_games_are_left_for_the_user(settings, monkeypatch, caplog):
+    fake = FakeTwitch(settings, monkeypatch)
+    fake.run()
+    fake.client.change_state = MagicMock()
+    caplog.clear()
+    claim = {"drop_id": "drop-other-1", "drop_instance_id": "claim-other-1"}
+    reminder = {"id": "reminder-1", "type": "user_drop_reward_reminder_notification"}
+
+    async def main():
+        await fake.client.process_drops(1, {"type": "drop-claim", "data": claim})
+        # deleting the reminder would fail here, as an unexpected request
+        await fake.client.process_notifications(
+            1, {"type": "create-notification", "data": {"notification": reminder}}
+        )
+
+    asyncio.run(main())
+    assert fake.claimed == ["claim-rust-1"]
+    # it's nothing to worry the user with, but it can still be a drop for Rust
+    assert not caplog.records
+    fake.client.change_state.assert_called_once_with(State.INVENTORY_FETCH)
+
+
 def shown_texts(widget) -> list[str]:
     texts = []
     if widget.winfo_ismapped():
