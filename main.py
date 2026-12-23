@@ -52,6 +52,8 @@ if __name__ == "__main__":
     class Parser(argparse.ArgumentParser):
         def __init__(self, *args, **kwargs) -> None:
             super().__init__(*args, **kwargs)
+            # Python 3.14+ adds color codes, and a message box can't show these
+            self.color = False
             self._message: io.StringIO = io.StringIO()
 
         def _print_message(self, message: str, file: SupportsWrite[str] | None = None) -> None:
@@ -212,9 +214,9 @@ if __name__ == "__main__":
         client.gui.close_window()
         sys.exit(exit_status)
 
+    # use lock_file to check if we're not already running
+    success, file = lock_file(LOCK_PATH)
     try:
-        # use lock_file to check if we're not already running
-        success, file = lock_file(LOCK_PATH)
         if not success:
             # already running - exit
             sys.exit(3)
