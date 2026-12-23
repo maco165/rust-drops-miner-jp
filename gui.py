@@ -37,6 +37,7 @@ import logs
 from translate import _
 from cache import ImageCache
 from version import __version__
+from compact import CompactView, window_title
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
 from constants import (
@@ -1155,7 +1156,7 @@ class TrayIcon:
 
         # Hides Tray button for macOS
         if sys.platform != "darwin":
-            self._button.grid(column=0, row=0, sticky="ne")
+            self._button.grid(column=1, row=0, sticky="ne")
 
     def __del__(self) -> None:
         self.stop()
@@ -1203,6 +1204,7 @@ class TrayIcon:
 
         menu = pystray.Menu(
             pystray.MenuItem(_("gui", "tray", "show"), bridge(self.restore), default=True),
+            pystray.MenuItem("小さく表示", bridge(self.restore_compact)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(_("gui", "tray", "quit"), bridge(self.quit)),
         )
@@ -1234,6 +1236,10 @@ class TrayIcon:
             # self.stop()
             self.icon.visible = False
         self._manager._root.deiconify()
+
+    def restore_compact(self):
+        self.restore()
+        self._manager.compact.show()
 
     def notify(
         self, message: str, title: str | None = None, duration: float = 10
@@ -2335,7 +2341,9 @@ class GUIManager:
         # Notebook
         self.tabs = Notebook(self, root_frame)
         # Tray icon - place after notebook so it draws on top of the tabs space
-        self.tray = TrayIcon(self, root_frame)
+        buttons_frame = ttk.Frame(root_frame)
+        buttons_frame.grid(column=0, row=0, sticky="ne")
+        self.tray = TrayIcon(self, buttons_frame)
         # Main tab
         main_frame = ttk.Frame(root_frame, padding=8)
         self.tabs.add_tab(main_frame, name=_("gui", "tabs", "main"))
@@ -2345,6 +2353,7 @@ class GUIManager:
         self.progress = CampaignProgress(self, main_frame)
         self.output = ConsoleOutput(self, main_frame)
         self.channels = ChannelList(self, main_frame)
+        self.compact = CompactView(self, root_frame, buttons_frame)
         # Inventory tab
         inv_frame = ttk.Frame(root_frame, padding=8)
         self.inv = InventoryOverview(self, inv_frame)
@@ -2398,6 +2407,8 @@ class GUIManager:
         except Exception:
             self._orig_theme_name = ''
         self.apply_theme(self._twitch.settings.dark_mode)
+        if self._twitch.settings.compact:
+            self.compact.show()
         # stay hidden in tray if needed, otherwise show the window when everything's ready
         if self._twitch.settings.tray and sys.platform != "darwin":
             # NOTE: this starts the tray icon thread
@@ -2530,6 +2541,8 @@ class GUIManager:
 
     def grab_attention(self, *, sound: bool = True):
         self.tray.restore()
+        # what needs the attention is visible only in the full window
+        self.compact.hide()
         self._root.focus_set()
         if sound:
             self._root.bell()
@@ -2543,10 +2556,14 @@ class GUIManager:
         self.progress.display(drop, countdown=countdown, subone=subone)  # main tab
         # inventory overview is updated from within drops themselves via change events
         self.tray.update_title(drop)  # tray
+        self.compact.update(drop)
+        self._root.title(window_title(drop, subone=subone and not countdown))
 
     def clear_drop(self):
         self.progress.display(None)
         self.tray.update_title(None)
+        self.compact.update(None)
+        self._root.title(window_title(None))
 
     def print(self, message: str):
         # print to our custom output
@@ -2779,6 +2796,7 @@ class GUIManager:
         else:
             # Reset to system default title bar color
             self._set_title_bar_color(0xFFFFFFFF)
+        self.compact.fit()
 
 
 ###################
