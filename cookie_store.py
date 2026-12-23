@@ -4,13 +4,15 @@ Other systems keep using the file format of aiohttp.
 """
 from __future__ import annotations
 
+import os
 import sys
 import json
+import time
 import logging
 from pathlib import Path
 from http.cookies import Morsel
 from email.utils import formatdate
-from typing import Any, TYPE_CHECKING
+from typing import Any, TypeVar, TYPE_CHECKING
 
 from yarl import URL
 
@@ -18,8 +20,10 @@ if sys.platform == "win32":
     import win32crypt
 
 if TYPE_CHECKING:
+    from collections import abc
     from aiohttp import CookieJar
 
+_T = TypeVar("_T")
 
 logger = logging.getLogger("TwitchDrops")
 
@@ -27,6 +31,11 @@ logger = logging.getLogger("TwitchDrops")
 HEADER = b"RustDropsMinerJP-DPAPI-1\n"
 # fail instead of showing a system prompt (missing from win32crypt)
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
+# the end of year 3000 - Windows can't convert anything much later than that
+MAX_TIME = 32535215999
+# other applications, like an antivirus, can keep the file open for a moment
+ATTEMPTS = 5
+ATTEMPT_DELAY = 0.1  # seconds
 
 
 def _dump(jar: CookieJar) -> bytes:
@@ -48,7 +57,7 @@ def _dump(jar: CookieJar) -> bytes:
         if when is not None:
             # "max-age" would start counting from zero after each load
             attrs.pop("max-age", None)
-            attrs["expires"] = formatdate(when, usegmt=True)
+            attrs["expires"] = formatdate(min(when, MAX_TIME), usegmt=True)
         cookies.append({
             "host": domain,
             "key": morsel.key,
@@ -72,7 +81,16 @@ def _restore(jar: CookieJar, data: bytes) -> None:
         jar.update_cookies({morsel.key: morsel}, url)
 
 
-def save_cookies(jar: CookieJar, path: Path) -> None:
+def _retry(func: abc.Callable[[], _T]) -> _T:
+    for _ in range(ATTEMPTS - 1):
+        try:
+            return func()
+        except PermissionError:
+            time.sleep(ATTEMPT_DELAY)
+    return func()
+
+
+def _write(jar: CookieJar, path: Path) -> None:
     if sys.platform != "win32":
         jar.save(path)
         return
@@ -81,11 +99,32 @@ def save_cookies(jar: CookieJar, path: Path) -> None:
     )
     new_path = path.with_name(f"{path.name}.new")
     try:
-        new_path.write_bytes(data)
-        new_path.replace(path)
+        with new_path.open("wb") as file:
+            file.write(data)
+            # don't let a power loss leave an empty file behind
+            file.flush()
+            os.fsync(file.fileno())
+        _retry(lambda: new_path.replace(path))
     except OSError:
         new_path.unlink(missing_ok=True)
         raise
+
+
+def save_cookies(jar: CookieJar, path: Path) -> None:
+    """
+    Never raises, because the application can go on without saving.
+    """
+    try:
+        if path.exists() and not any(morsel.key == "auth-token" for morsel in jar):
+            # The saved login couldn't be read this time, or was made on another PC.
+            # Leave it alone until there's a new one to replace it with.
+            return
+        _write(jar, path)
+    except Exception as exc:
+        logger.error(
+            "ログイン情報を保存できませんでした。次の起動で、もう一度ログインが必要になることがあります "
+            f"({type(exc).__name__})"
+        )
 
 
 def load_cookies(jar: CookieJar, path: Path) -> None:
@@ -97,7 +136,7 @@ def load_cookies(jar: CookieJar, path: Path) -> None:
         if sys.platform != "win32":
             jar.load(path)
             return
-        data = path.read_bytes()
+        data = _retry(path.read_bytes)
         if data.startswith(HEADER):
             _restore(jar, win32crypt.CryptUnprotectData(
                 data[len(HEADER):], None, None, None, CRYPTPROTECT_UI_FORBIDDEN
@@ -107,13 +146,13 @@ def load_cookies(jar: CookieJar, path: Path) -> None:
         jar.load(path)
     except Exception as exc:
         jar.clear()
-        logger.warning(
+        logger.error(
             "保存したログイン情報を読めないため、もう一度ログインが必要です "
             f"(壊れているか、ほかの PC やユーザーのものです: {type(exc).__name__})"
         )
         return
     try:
-        save_cookies(jar, path)
+        _write(jar, path)
     except Exception as exc:
         # the login itself is fine, and saving is going to be tried again on exit
-        logger.warning(f"ログイン情報を暗号化して保存できませんでした ({type(exc).__name__})")
+        logger.error(f"ログイン情報を暗号化して保存できませんでした ({type(exc).__name__})")

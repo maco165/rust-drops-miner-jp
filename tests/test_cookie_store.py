@@ -93,10 +93,10 @@ def test_file_has_no_plain_values(path):
 @windows_only
 def test_plain_values_never_reach_the_disk(path, monkeypatch):
     written: list[bytes] = []
-    write_bytes = Path.write_bytes
-    monkeypatch.setattr(
-        Path, "write_bytes", lambda self, data: (written.append(data), write_bytes(self, data))[1]
-    )
+    # everything has to go through here before it replaces the file
+    monkeypatch.setattr(cookie_store.os, "fsync", lambda fd: written.append(
+        path.with_name("cookies.jar.new").read_bytes()
+    ))
     monkeypatch.setattr(aiohttp.CookieJar, "save", lambda *args: pytest.fail("saved by aiohttp"))
     run(lambda: save_cookies(make_jar(), path))
     assert len(written) == 1
@@ -165,8 +165,8 @@ def test_failed_save_keeps_the_previous_file(path, monkeypatch):
     run(lambda: save_cookies(make_jar(), path))
     before = path.read_bytes()
     monkeypatch.setattr(Path, "replace", fail)
-    with pytest.raises(PermissionError):
-        run(lambda: save_cookies(make_jar(), path))
+    monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
+    run(lambda: save_cookies(make_jar(), path))
     assert path.read_bytes() == before
     assert list(path.parent.iterdir()) == [path]
 
@@ -200,3 +200,76 @@ def test_unreadable_file_means_logged_out(path, change, caplog):
     assert len(records) == 1
     assert "\n" not in records[0].getMessage()
     assert not [value for value in VALUES.values() if value in caplog.text]
+
+
+@windows_only
+def test_file_in_use_does_not_stop_the_application(path, monkeypatch, caplog):
+    monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
+    run(lambda: save_cookies(make_jar(), path))
+    before = path.read_bytes()
+    with path.open("rb"):  # what an antivirus does
+        run(lambda: save_cookies(make_jar(), path))
+    assert path.read_bytes() == before
+    assert list(path.parent.iterdir()) == [path]
+    assert "保存できませんでした" in caplog.text
+    assert not any(value in caplog.text for value in VALUES.values())
+
+
+@windows_only
+def test_file_in_use_for_a_moment(path, monkeypatch):
+    monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
+    calls = {"replace": 0, "read_bytes": 0}
+
+    def fail_twice(name):
+        original = getattr(Path, name)
+
+        def wrapper(*args):
+            calls[name] += 1
+            if calls[name] <= 2:
+                raise PermissionError(13, "in use")
+            return original(*args)
+
+        monkeypatch.setattr(Path, name, wrapper)
+
+    fail_twice("replace")
+    fail_twice("read_bytes")
+    run(lambda: save_cookies(make_jar(), path))
+    assert run(lambda: values(load(path))) == VALUES
+
+
+@windows_only
+@pytest.mark.parametrize("reason", ["in use", "from another PC"])
+def test_unreadable_login_is_not_overwritten(path, monkeypatch, reason):
+    monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
+    run(lambda: save_cookies(make_jar(), path))
+    before = path.read_bytes()
+
+    def open_and_close(login: bool):
+        with monkeypatch.context() as patch:
+            target, name = (Path, "read_bytes") if reason == "in use" else (
+                cookie_store.win32crypt, "CryptUnprotectData"
+            )
+            patch.setattr(target, name, lambda *args: (_ for _ in ()).throw(PermissionError()))
+            jar = load(path)
+        assert not values(jar)
+        # the client always has something from Twitch, even without a login
+        jar.update_cookies(SimpleCookie("unique_id=new-device"), SITE)
+        if login:
+            jar.update_cookies(SimpleCookie("auth-token=new-token"), SITE)
+        save_cookies(jar, path)
+
+    run(lambda: open_and_close(login=False))
+    assert path.read_bytes() == before
+    # a new login does replace it
+    run(lambda: open_and_close(login=True))
+    assert run(lambda: values(load(path)))["auth-token"] == "new-token"
+
+
+def test_very_late_expiration(path):
+    def main():
+        jar = make_jar()
+        jar.update_cookies(SimpleCookie("late=x; Expires=Fri, 31 Dec 9999 23:59:59 GMT"), SITE)
+        save_cookies(jar, path)
+        return values(load(path))
+
+    assert run(main) == {**VALUES, "late": "x"}
