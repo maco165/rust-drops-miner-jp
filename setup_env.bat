@@ -19,7 +19,7 @@ if not exist "%dirpath%\env" (
     echo:
     echo Creating the env folder...
     python -m venv "%dirpath%\env"
-    if %errorlevel% NEQ 0 (
+    if errorlevel 1 (
         echo:
         echo No python executable found in PATH or failed to create virtual environment!
         echo:
