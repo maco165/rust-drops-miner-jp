@@ -196,7 +196,7 @@ def test_unwritable_folder_does_not_break_anything(folder):
 def test_unhandled_exceptions_are_recorded(folder):
     sys.excepthook(ValueError, ValueError(f"from main access_token={TOKEN}"), None)
     message = logs.show_error.call_args.args[0]
-    assert str(folder) in message and logs.ISSUES_URL in message
+    assert f"{folder.name}\\" in message and logs.ISSUES_URL in message
     assert TOKEN not in message
     logs.show_error.reset_mock()
 
@@ -349,3 +349,22 @@ def test_version_is_not_an_error(option, code):
     assert exc_info.value.code == code
     assert messagebox.showinfo.called == (code == 0)
     assert messagebox.showerror.called == (code != 0)
+
+
+@pytest.mark.parametrize("text", [
+    f"'Proxy-Authorization': 'Basic {COOKIE}'",
+    f"('Proxy-Authorization', 'Basic {COOKIE}')",
+    f"Cannot connect to http://{COOKIE}@proxy.example.com:8080",
+    f"Cannot connect to http://name:{COOKIE}@proxy.example.com:8080",
+])
+def test_proxy_credentials_are_masked(text):
+    masked = logs.mask(text)
+    assert COOKIE not in masked
+    assert "example.com" not in text or "proxy.example.com:8080" in masked
+
+
+def test_notice_does_not_show_the_windows_user(folder):
+    logger.error("so that the file exists")
+    text = logs.describe(ValueError("reason"), "what")
+    assert "ValueError: reason" in text and ".log" in text
+    assert ":\\" not in text and str(folder.parent) not in text

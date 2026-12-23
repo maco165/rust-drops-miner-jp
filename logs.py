@@ -38,9 +38,10 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     r"""(<SimpleCookie: )[^>]*""",
     r"""(<Morsel: [^=\s]+=)[^;>]*""",
     # playback token within an URL - it's an entire JSON, including the user ID and IP
-    r"""([?&](?:token|sig)=)[^&\s"'()]+""",
+    r"""([?&](?:token|sig|dna)=)[^&\s"'()]+""",
     r"""(/v1/(?:playlist|segment)/)[^\s"'.]+""",
     r"""(\b(?:OAuth|Bearer)(?:\s|%20|\+)+)[\w.~+/=-]{16,}""",
+    r"""(\bAuthorization["'\\]*\s*[:=,]\s*["'\\]*(?:\w+\s+)?)[^\s"'\\,;]+""",
     rf"""((?:access|refresh|auth|api|csrf)[-_]?token{_SEP}){_VALUE}""",
     r"""((?<![\w-])token(?:=|["'\\]+\s*:\s*["'\\]*))[^\s"'\\&,;%(){}<>\[\]]+""",
     rf"""((?:device|session)[-_ ]?id{_SEP}){_VALUE}""",
@@ -52,7 +53,7 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     r"""((?:presence|user-drop-events|onsite-notifications|community-points-user-v1)\.)\d+""",
     r"""()\b\d+(?=(?:#|%23)[0-9a-f]{8}-[0-9a-f]{4}-)""",
     # proxy credentials
-    r"""(://)[^\s/@]+:[^\s/@]+(?=@)""",
+    r"""(://)[^\s/@]+(?=@)""",
     # name of the Windows user within a path - it's often the real name of a person
     r"""(\b[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/))[^\\/:*?"'<>|\r\n]+""",
 )]
@@ -222,11 +223,14 @@ def _tk_hook(root: tk.Tk, exc_type: type[BaseException], exc: BaseException, tb:
 def describe(exc: BaseException, what: str) -> str:
     lines = str(exc).strip().splitlines()
     reason = mask(f"{type(exc).__name__}: {lines[0] if lines else ''}")[:200]
+    # NOTE: the full path would show the name of the Windows user, and this gets shown to others
     if _handler is None or _handler.failed:
-        location = f"書き込めませんでした ({LOGS_PATH})"
+        location = f"{LOGS_PATH.name} に書き込めませんでした"
     else:
-        location = _handler.baseFilename
-    return f"{what}\n原因: {reason}\n記録: {location}\n知らせる先: {ISSUES_URL}"
+        location = str(Path(LOGS_PATH.name, Path(_handler.baseFilename).name))
+    return (
+        f"{what}\n原因: {reason}\n記録: アプリのフォルダの {location}\n知らせる先: {ISSUES_URL}"
+    )
 
 
 def report(exc: BaseException, what: str = "エラーが起きたため、アプリを終了します。") -> None:
