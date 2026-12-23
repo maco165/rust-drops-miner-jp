@@ -49,4 +49,4 @@ jobs:
         with:
           if-no-files-found: error
           name: Rust.Drops.Miner.JP.Windows
-          path: dist/Rust Drops Miner JP.zip
+          path: dist/*.zip

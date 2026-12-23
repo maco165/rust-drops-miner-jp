@@ -16,6 +16,8 @@ from importlib import metadata
 from os.path import normcase
 from typing import Any, TYPE_CHECKING
 
+from version import JP_VERSION
+
 if TYPE_CHECKING:
     from collections import abc
 
@@ -24,7 +26,8 @@ ROOT = Path(__file__).resolve().parent
 APP_NAME = "Rust Drops Miner JP"
 REPO_URL = "https://github.com/maco165/rust-drops-miner-jp"
 DIST_PATH = Path(ROOT, "dist", APP_NAME)
-ZIP_PATH = Path(ROOT, "dist", f"{APP_NAME}.zip")
+# GitHub replaces spaces in the names of released files
+ZIP_PATH = Path(ROOT, "dist", f"{APP_NAME.replace(' ', '-')}-v{JP_VERSION}.zip")
 # Lists of everything PyInstaller has put into the executable, and into the folder next to it
 COLLECT_PATH = Path(ROOT, "build", "build", "COLLECT-00.toc")
 TOC_PATHS = [COLLECT_PATH, *(COLLECT_PATH.with_name(f"{name}-00.toc") for name in ("PKG", "PYZ"))]
