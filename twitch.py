@@ -19,6 +19,7 @@ from yarl import URL
 from translate import _
 from gui import GUIManager
 from channel import Channel
+from cookie_store import load_cookies, save_cookies
 from websocket import WebsocketPool
 from inventory import DropsCampaign
 from exceptions import (
@@ -503,7 +504,7 @@ class _AuthState:
             login_form.update(_("gui", "login", "logged_in"), self.user_id)
             # update our cookie and save it
             jar.update_cookies(cookie, client_info.CLIENT_URL)
-            jar.save(COOKIES_PATH)
+            save_cookies(jar, COOKIES_PATH)
         self._twitch.gui.help._invalidate_button.config(state="normal")
         self._logged_in.set()
 
@@ -547,7 +548,7 @@ class Twitch:
         cookie_jar = aiohttp.CookieJar()
         try:
             if COOKIES_PATH.exists():
-                cookie_jar.load(COOKIES_PATH)
+                load_cookies(cookie_jar, COOKIES_PATH)
         except Exception:
             # if loading in the cookies file ends up in an error, just ignore it
             # clear the jar, just in case
@@ -592,7 +593,7 @@ class Twitch:
             for cookie_key, cookie in list(cookie_jar._cookies.items()):
                 if not cookie:
                     del cookie_jar._cookies[cookie_key]
-            cookie_jar.save(COOKIES_PATH)
+            save_cookies(cookie_jar, COOKIES_PATH)
             await self._session.close()
             self._session = None
         self._drops.clear()

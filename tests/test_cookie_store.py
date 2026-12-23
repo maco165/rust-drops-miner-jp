@@ -1,0 +1,202 @@
+"""
+Checks how the login is saved. All of the values are made up.
+"""
+from __future__ import annotations
+
+import sys
+import json
+import time
+import pickle
+import asyncio
+import logging
+from http.cookies import SimpleCookie
+from pathlib import Path
+
+import pytest
+import aiohttp
+from yarl import URL
+
+import cookie_store
+from cookie_store import HEADER, load_cookies, save_cookies
+
+SITE = URL("https://www.twitch.tv")
+VALUES = {"auth-token": "fake-token-abc", "persistent": "987654321", "unique_id": "fake-device-xyz"}
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="uses DPAPI")
+
+
+@pytest.fixture
+def path(tmp_path) -> Path:
+    return tmp_path / "cookies.jar"
+
+
+def run(func):
+    # older versions of aiohttp can't create a jar without a running loop
+    async def main():
+        return func()
+
+    return asyncio.run(main())
+
+
+def make_jar() -> aiohttp.CookieJar:
+    jar = aiohttp.CookieJar()
+    # the first one comes from Twitch, and the client adds the other two
+    response = SimpleCookie()
+    response.load(
+        f"unique_id={VALUES['unique_id']}; Domain=.twitch.tv; Path=/; Max-Age=1000; Secure"
+    )
+    jar.update_cookies(response, SITE)
+    cookie = jar.filter_cookies(SITE)
+    cookie["auth-token"] = VALUES["auth-token"]
+    cookie["persistent"] = VALUES["persistent"]
+    jar.update_cookies(cookie, SITE)
+    return jar
+
+
+def values(jar: aiohttp.CookieJar, url: URL = SITE) -> dict[str, str]:
+    return {name: morsel.value for name, morsel in jar.filter_cookies(url).items()}
+
+
+def load(path: Path) -> aiohttp.CookieJar:
+    jar = aiohttp.CookieJar()
+    load_cookies(jar, path)
+    return jar
+
+
+def assert_encrypted(path: Path) -> None:
+    data = path.read_bytes()
+    assert data.startswith(HEADER)
+    for name, value in VALUES.items():
+        assert name.encode() not in data
+        assert value.encode() not in data
+    # nothing else is left next to it
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_round_trip(path):
+    def check():
+        save_cookies(make_jar(), path)
+        assert values(load(path)) == VALUES
+        # and again, because it's saved each time the application closes
+        save_cookies(load(path), path)
+        assert values(load(path)) == VALUES
+
+    run(check)
+
+
+@windows_only
+def test_file_has_no_plain_values(path):
+    run(lambda: save_cookies(make_jar(), path))
+    assert_encrypted(path)
+
+
+@windows_only
+def test_plain_values_never_reach_the_disk(path, monkeypatch):
+    written: list[bytes] = []
+    write_bytes = Path.write_bytes
+    monkeypatch.setattr(
+        Path, "write_bytes", lambda self, data: (written.append(data), write_bytes(self, data))[1]
+    )
+    monkeypatch.setattr(aiohttp.CookieJar, "save", lambda *args: pytest.fail("saved by aiohttp"))
+    run(lambda: save_cookies(make_jar(), path))
+    assert len(written) == 1
+    assert not [value for value in VALUES.values() if value.encode() in written[0]]
+
+
+@windows_only
+def test_scope_and_expiration_are_kept(path):
+    def check():
+        jar = aiohttp.CookieJar()
+        response = SimpleCookie()
+        response.load("everywhere=1; Domain=twitch.tv; Path=/; Max-Age=1000")
+        response.load("here=2; Path=/some/path; Max-Age=2")
+        jar.update_cookies(response, SITE)
+        save_cookies(jar, path)
+        loaded = load(path)
+        assert values(loaded, SITE / "some/path") == {"everywhere": "1", "here": "2"}
+        assert values(loaded) == {"everywhere": "1"}
+        for host in ("other.twitch.tv", "sub.www.twitch.tv"):
+            assert values(loaded, URL(f"https://{host}/some/path")) == {"everywhere": "1"}
+        # the time left can't start over with each load
+        time.sleep(2.1)
+        assert values(load(path), SITE / "some/path") == {"everywhere": "1"}
+
+    run(check)
+
+
+@windows_only
+@pytest.mark.parametrize("kind", ["current", "pickle"])
+def test_plain_file_is_encrypted_after_loading(path, kind):
+    def check():
+        jar = make_jar()
+        if kind == "current":
+            jar.save(path)
+        else:
+            # what older versions of aiohttp save
+            path.write_bytes(pickle.dumps(jar._cookies, pickle.HIGHEST_PROTOCOL))
+        assert VALUES["auth-token"].encode() in path.read_bytes()
+        assert values(load(path)) == VALUES
+        assert_encrypted(path)
+        assert values(load(path)) == VALUES
+
+    run(check)
+
+
+@windows_only
+def test_login_is_kept_when_encrypting_a_plain_file_fails(path, monkeypatch, caplog):
+    def fail(*args):
+        raise OSError(VALUES["auth-token"])
+
+    def check():
+        make_jar().save(path)
+        monkeypatch.setattr(cookie_store.win32crypt, "CryptProtectData", fail)
+        assert values(load(path)) == VALUES
+
+    run(check)
+    assert len(caplog.records) == 1
+    assert VALUES["auth-token"] not in caplog.text
+
+
+@windows_only
+def test_failed_save_keeps_the_previous_file(path, monkeypatch):
+    def fail(*args):
+        raise PermissionError
+
+    run(lambda: save_cookies(make_jar(), path))
+    before = path.read_bytes()
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(PermissionError):
+        run(lambda: save_cookies(make_jar(), path))
+    assert path.read_bytes() == before
+    assert list(path.parent.iterdir()) == [path]
+
+
+def damage(data: bytes) -> bytes:
+    # stands in for the key of another user too, as both make the decryption fail
+    middle = len(data) // 2
+    return data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1:]
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param(damage, marks=windows_only),
+    pytest.param(lambda data: data[:len(data) // 2], marks=windows_only),
+    pytest.param(lambda data: HEADER, marks=windows_only),
+    lambda data: b"",
+    lambda data: b"\x00garbage" * 20,
+    lambda data: json.dumps([VALUES]).encode(),
+], ids=["damaged", "cut", "header_only", "empty", "garbage", "wrong_json"])
+def test_unreadable_file_means_logged_out(path, change, caplog):
+    def check():
+        save_cookies(make_jar(), path)
+        path.write_bytes(change(path.read_bytes()))
+        jar = make_jar()
+        load_cookies(jar, path)
+        assert values(jar) == {}
+        assert len(list(jar)) == 0
+
+    with caplog.at_level(logging.WARNING, "TwitchDrops"):
+        run(check)
+    records = [r for r in caplog.records if r.name == "TwitchDrops"]
+    assert len(records) == 1
+    assert "\n" not in records[0].getMessage()
+    assert not [value for value in VALUES.values() if value in caplog.text]
