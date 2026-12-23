@@ -158,6 +158,16 @@ class CompactView:
         root.attributes("-topmost", True)
         self._update_status()
 
+    def _on_screen(self, position: str) -> bool:
+        # the monitor it was on could be disconnected by now
+        root = self._root
+        match = re.fullmatch(r"\+(-?\d+)\+(-?\d+)", position)
+        if match is None:
+            return False
+        x, y = int(match[1]) - root.winfo_vrootx(), int(match[2]) - root.winfo_vrooty()
+        # leave enough of the title bar to be able to grab it
+        return -400 < x < root.winfo_vrootwidth() - 100 and -20 < y < root.winfo_vrootheight() - 50
+
     def hide(self) -> None:
         if not self.shown:
             return
@@ -173,7 +183,9 @@ class CompactView:
         self._full_frame.grid()
         root.maxsize(*self._maxsize)
         root.minsize(*self._minsize)
-        for geometry in self._geometry:
-            root.geometry(geometry)
+        size, position = self._geometry
+        root.geometry(size)
+        if self._on_screen(position):
+            root.geometry(position)
         if self._zoomed:
             root.state("zoomed")

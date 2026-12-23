@@ -173,6 +173,22 @@ def test_maximized_window_comes_back_maximized(run):
     run(check)
 
 
+def test_window_stays_reachable_without_its_monitor(run):
+    async def check(manager: gui.GUIManager) -> None:
+        root = manager._root
+        manager.compact.show()
+        root.geometry("+120+80")
+        root.update()
+        size, _ = manager.compact._geometry
+        # that's where the other monitor used to be
+        manager.compact._geometry = (size, "+90000+90000")
+        manager.compact.hide()
+        root.update()
+        assert (root.winfo_x(), root.winfo_y()) == (120, 80)
+
+    run(check)
+
+
 def test_theme_change_while_compact(run):
     async def check(manager: gui.GUIManager) -> None:
         manager.compact.show()
