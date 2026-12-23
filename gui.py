@@ -1619,7 +1619,7 @@ class SettingsPanel:
         # language frame
         language_frame = ttk.Frame(general_center)
         language_frame.grid(column=0, row=0)
-        ttk.Label(language_frame, text="Language 🌐 (requires restart): ").grid(column=0, row=0)
+        ttk.Label(language_frame, text="言語（再起動が必要）：").grid(column=0, row=0)
         SelectCombobox(
             language_frame,
             values=list(_.languages),
