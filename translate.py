@@ -427,23 +427,13 @@ default_translation: Translation = {
             "getting_started": "Getting Started",
             "getting_started_text": (
                 "1. Login to the application.\n"
-                "2. Ensure your Twitch account is linked to all campaigns "
-                "you're interested in mining.\n"
-                "3. If you're interested in mining everything possible, "
-                "change the Priority Mode to anything other than \"Priority list only\" "
-                "and press on \"Reload\".\n"
-                "4. If you want to mine specific games first, use the \"Priority\" list "
-                "to set up an ordered list of games of your choice. "
-                "Games from the top of the list will be attempted to be mined first, "
-                "before the ones lower down the list.\n"
-                "5. Keep the \"Priority mode\" selected as \"Priority list only\", "
-                "to avoid mining games that are not on the priority list. "
-                "Or not - it's up to you.\n"
-                "6. Use the \"Exclude\" list to tell the application "
-                "which games should never be mined.\n"
-                "7. Changing the contents of either of the lists, or changing "
-                "the \"Priority mode\", requires you to press on \"Reload\" "
-                "for the changes to take an effect."
+                "2. In the \"Inventory\" tab, make sure that the Rust campaigns "
+                "are marked as \"Linked\".\n"
+                "3. If a campaign says \"Not Linked\", click on it to open the page "
+                "where you can link your account.\n"
+                "4. After linking the account, press on \"Reload\" in the \"Settings\" tab.\n"
+                "5. Only the Rust campaigns are mined, and they're found automatically. "
+                "There are no games to choose."
             ),
             "invalidate": {
                 "button": "Invalidate",

@@ -192,6 +192,19 @@ def test_other_games_are_left_for_the_user(settings, monkeypatch, caplog):
     fake.client.change_state.assert_called_once_with(State.INVENTORY_FETCH)
 
 
+@pytest.mark.parametrize("language", ["English", "日本語"])
+def test_help_does_not_mention_the_removed_settings(language):
+    _.set_language(language)
+    try:
+        text = _("gui", "help", "getting_started_text")
+        removed = [_("gui", "settings", key) for key in ("priority", "exclude")]
+        reload = _("gui", "settings", "reload")
+    finally:
+        _.set_language("English")
+    assert reload in text
+    assert not [name for name in removed if name.lower() in text.lower()]
+
+
 def shown_texts(widget) -> list[str]:
     texts = []
     if widget.winfo_ismapped():
