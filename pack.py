@@ -1,0 +1,166 @@
+"""
+Packs the built executable together with the licenses, and the source code locations,
+of everything that's inside of it. Meant to be started by pack.bat, right after a build.
+"""
+from __future__ import annotations
+
+import re
+import ast
+import sys
+import zipfile
+import platform
+import subprocess
+from pathlib import Path
+from importlib import metadata
+from os.path import normcase
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections import abc
+
+
+ROOT = Path(__file__).resolve().parent
+APP_NAME = "Rust Drops Miner JP"
+REPO_URL = "https://github.com/maco165/rust-drops-miner-jp"
+EXE_PATH = Path(ROOT, "dist", f"{APP_NAME}.exe")
+ZIP_PATH = EXE_PATH.with_suffix(".zip")
+# Lists of everything PyInstaller has put into the executable
+TOC_PATHS = [Path(ROOT, "build", "build", name) for name in ("PKG-00.toc", "PYZ-00.toc")]
+# Texts for the packages that don't come with their license
+EXTRA_LICENSES_PATH = Path(ROOT, "licenses")
+# Packages that have no source code available on PyPI
+SOURCE_URLS = {
+    "pystray": "https://github.com/moses-palmer/pystray/tree/v{version}",
+    "pywin32": "https://github.com/mhammond/pywin32/tree/b{version}",
+}
+NOTICE = """\
+Rust Drops Miner JP に同梱しているもの
+
+使い方と注意 (使うと、Twitch のアカウントが停止されるおそれがあります):
+{repo_url}
+
+このツール自身のコードは MIT License です (LICENSE.txt)。
+exe には、下の一覧の部品が入っています。AGPL-3.0 の zendriver を含むため、exe 全体は AGPL-3.0 の条件で配布します。
+それぞれのライセンスの本文は、licenses フォルダにあります。
+
+
+■ ソースの場所
+
+{repo_url}/tree/{commit}
+
+一覧の版の部品を入れて build.bat を実行すると、exe を作り直せます。部品を、手を加えた版に替えて作ることもできます。
+
+
+■ 同梱している部品
+"""
+
+
+def bundled_files(node: Any) -> abc.Iterator[Path]:
+    if not isinstance(node, (list, tuple)):
+        return
+    if len(node) == 3 and all(isinstance(item, str) for item in node):
+        # (name inside the executable, source path, type)
+        if node[1] not in ('', '-'):
+            yield Path(node[1])
+        return
+    for item in node:
+        yield from bundled_files(item)
+
+
+def bundled_packages() -> list[metadata.Distribution]:
+    owners = {
+        normcase(dist.locate_file(file)): dist
+        for dist in metadata.distributions()
+        for file in dist.files or ()
+    }
+    packages: dict[str, metadata.Distribution] = {}
+    unknown: set[str] = set()
+    for toc_path in TOC_PATHS:
+        for path in bundled_files(ast.literal_eval(toc_path.read_text(encoding="utf8"))):
+            if (dist := owners.get(normcase(path))) is not None:
+                packages[dist.name] = dist
+            elif "site-packages" in path.parts or not (
+                path.is_relative_to(ROOT) or path.is_relative_to(sys.base_prefix)
+            ):
+                unknown.add(str(path))
+    if unknown:
+        sys.exit('\n'.join([
+            "These files are inside the executable, but it's not known who made them:",
+            *sorted(unknown),
+        ]))
+    return sorted(packages.values(), key=lambda dist: dist.name.lower())
+
+
+def license_name(dist: metadata.Distribution) -> str:
+    name: str = dist.metadata.get("License-Expression") or dist.metadata.get("License") or ''
+    if not name or '\n' in name:
+        # it's either missing, or it's the entire license text
+        name = ", ".join(
+            classifier.rpartition(" :: ")[2]
+            for classifier in dist.metadata.get_all("Classifier", [])
+            if classifier.startswith("License ::")
+        )
+    return name
+
+
+def license_texts(dist: metadata.Distribution) -> dict[str, bytes]:
+    texts: dict[str, bytes] = {}
+    for file in dist.files or ():
+        folder, *parts = file.parts
+        if folder.endswith(".dist-info") and re.search(
+            r"licen[sc]e|copying|notice|authors", file.name, re.I
+        ):
+            if parts[0] == "licenses":
+                del parts[0]
+            texts['/'.join(parts)] = file.read_binary()
+    extra_path = Path(EXTRA_LICENSES_PATH, f"{dist.name}.txt")
+    if not texts and extra_path.exists():
+        texts["LICENSE.txt"] = extra_path.read_bytes()
+    return texts
+
+
+def git(*args: str) -> str:
+    return subprocess.run(
+        ("git", *args), cwd=ROOT, check=True, capture_output=True, encoding="utf8"
+    ).stdout.strip()
+
+
+def main() -> None:
+    if git("status", "--porcelain"):
+        sys.exit("Commit the changes first - the archive has to point at the exact source code.")
+    commit = git("rev-parse", "HEAD")
+    python_version = platform.python_version()
+    components = [(
+        "Python",
+        python_version,
+        "PSF License (本文に、OpenSSL・Tcl/Tk・libffi・bzip2 などの分も入っています)",
+        f"https://www.python.org/downloads/release/python-{python_version.replace('.', '')}/",
+        {"LICENSE.txt": Path(sys.base_prefix, "LICENSE.txt").read_bytes()},
+    )]
+    for dist in bundled_packages():
+        source_url = SOURCE_URLS.get(
+            dist.name, "https://pypi.org/project/{name}/{version}/#files"
+        ).format(name=dist.name, version=dist.version)
+        components.append(
+            (dist.name, dist.version, license_name(dist), source_url, license_texts(dist))
+        )
+    if missing := [name for name, _, license, _, texts in components if not (license and texts)]:
+        sys.exit(f"No license found for: {', '.join(missing)}")
+
+    notice = NOTICE.format(repo_url=REPO_URL, commit=commit)
+    with zipfile.ZipFile(ZIP_PATH, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.write(EXE_PATH, f"{APP_NAME}/{EXE_PATH.name}")
+        archive.write(ROOT / "manual.txt", f"{APP_NAME}/manual.txt")
+        archive.write(ROOT / "LICENSE", f"{APP_NAME}/LICENSE.txt")
+        for name, version, license, source_url, texts in components:
+            notice += f"\n{name} {version}\n  ライセンス: {license}\n  ソース: {source_url}\n"
+            for path, text in texts.items():
+                archive.writestr(f"{APP_NAME}/licenses/{name}-{version}/{path}", text)
+        archive.writestr(f"{APP_NAME}/THIRD-PARTY-LICENSES.txt", notice.encode("utf-8-sig"))
+    print(f"Packed {len(components)} components into: {ZIP_PATH}")
+    if not git("branch", "--remotes", "--contains", commit):
+        print("NOTE: This commit isn't pushed yet - the link to the source code won't work.")
+
+
+if __name__ == "__main__":
+    main()
