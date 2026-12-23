@@ -2933,8 +2933,11 @@ if __name__ == "__main__":
             settings=SimpleNamespace(
                 tray=False,
                 priority=[],
+                compact=False,
                 proxy=URL(),
                 dark_mode=False,
+                check_updates=True,
+                taskbar_progress=True,
                 alter=lambda: None,
                 language="English",
                 autostart_tray=False,
