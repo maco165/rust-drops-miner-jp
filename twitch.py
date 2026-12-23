@@ -49,6 +49,7 @@ from constants import (
     COOKIES_PATH,
     MAX_CHANNELS,
     GQL_QUERIES,
+    RUST_GAME_ID,
     WATCH_INTERVAL,
     State,
     ClientType,
@@ -1509,6 +1510,8 @@ class Twitch:
             c["id"]: c
             for c in available_list
             if c["status"] in applicable_statuses  # that are currently not expired
+            # don't ask for the details of other games - the final check is done below
+            and (c.get("game") is None or int(c["game"]["id"]) == RUST_GAME_ID)
         }
         # fetch detailed data for each campaign, in chunks
         status_update(_("gui", "status", "fetching_campaigns"))
@@ -1526,9 +1529,10 @@ class Twitch:
             for task in fetch_campaigns_tasks:
                 task.cancel()
             raise
-        # filter out invalid campaigns
+        # filter out invalid campaigns, and those for any other game
         for campaign_id in list(inventory_data.keys()):
-            if inventory_data[campaign_id]["game"] is None:
+            game_data: JsonType | None = inventory_data[campaign_id]["game"]
+            if game_data is None or int(game_data["id"]) != RUST_GAME_ID:
                 del inventory_data[campaign_id]
 
         if self.settings.dump:

@@ -5,7 +5,7 @@ from typing import Any, TypedDict, TYPE_CHECKING
 from yarl import URL
 
 from utils import json_load, json_save
-from constants import SETTINGS_PATH, DEFAULT_LANG, PriorityMode
+from constants import SETTINGS_PATH, PriorityMode
 
 if TYPE_CHECKING:
     from main import ParsedArgs
@@ -32,7 +32,7 @@ default_settings: SettingsFile = {
     "dark_mode": False,
     "autostart_tray": False,
     "connection_quality": 1,
-    "language": DEFAULT_LANG,
+    "language": "日本語",
     "tray_notifications": True,
     "enable_badges_emotes": False,
     "available_drops_check": False,
@@ -66,6 +66,11 @@ class Settings:
 
     def __init__(self, args: ParsedArgs):
         self._settings: SettingsFile = json_load(SETTINGS_PATH, default_settings)
+        # Only the campaigns fetched by the client decide on what's mined in this build.
+        # These can't be changed from the GUI, so don't let settings.json that came from
+        # the original application to filter them any further.
+        self._settings["exclude"] = set()
+        self._settings["priority_mode"] = PriorityMode.ENDING_SOONEST
         self._args: ParsedArgs = args
         self._altered: bool = False
 
