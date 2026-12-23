@@ -42,6 +42,7 @@ Windows 用です。使う前に [安全のための説明](docs/safety.md) を�
 開発中です。exe はまだ配っていないので、ソースから起動します。
 
 確かめたのは、Windows 11 と Python 3.11 で、実際の Twitch アカウントを使い、ログインから視聴、Rust の Drops 1 つの受け取りまで動くことです (2026-12-24)。
+この確認のあとに、ログイン情報の保存のしかたと画面を変えました。変えたあとの版は、見本のデータでのテストと、ログインの手前までの起動を確かめています。
 ほかの環境では確かめていません。
 
 ## 不具合の報告
@@ -55,7 +56,7 @@ Windows 用です。使う前に [安全のための説明](docs/safety.md) を�
 [MIT License](LICENSE) (Copyright (c) 2024 DevilXD) です。日本語訳は、元のツールの ShimadaNanaki さんの訳が土台です。
 
 `setup_env.bat` が入れる部品は、このリポジトリには含まれず、それぞれのライセンスに従います。
-主なものは zendriver (AGPL-3.0)、pystray (LGPL-3.0)、aiohttp (Apache-2.0 と MIT)、Pillow (MIT-CMU)、truststore (MIT)、pywin32 (PSF) です。
+主なものは zendriver (AGPL-3.0)、pystray (LGPL-3.0)、aiohttp (Apache-2.0 と MIT)、Pillow (MIT-CMU)、truststore (MIT)、pywin32 (BSD 形式) です。
 exe 版にはこれらの部品が入るため、exe 全体は AGPL-3.0 の条件で配ります。
 
 Twitch、Facepunch Studios、DevilXD さんとは関係ありません。

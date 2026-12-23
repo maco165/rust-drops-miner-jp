@@ -63,7 +63,7 @@ SHA-256 は、ファイルの中身から計算する長い文字列です。中
 2. 次の文を、ファイルの場所と名前を自分のものに直して入力します
 
    ```powershell
-   Get-FileHash "$HOME\Downloads\Rust Drops Miner JP.zip" -Algorithm SHA256
+   Get-FileHash "$HOME\Downloads\Rust-Drops-Miner-JP-v1.0.0.zip" -Algorithm SHA256
    ```
 
 3. 「Hash」に出た値を、Releases のページの値と比べます。大文字と小文字の違いは気にしなくてかまいません
@@ -78,8 +78,9 @@ SHA-256 は、ファイルの中身から計算する長い文字列です。中
 2. 新しい zip をダウンロードします
 3. [入手元と SHA-256 を確かめます](#ファイルの確かめ方)
 4. zip を展開します
-5. 展開したフォルダの中身を、今使っているフォルダに上書きします
-6. `Rust Drops Miner JP.exe` を開きます
+5. 展開した中から、`Rust Drops Miner JP.exe` が見えるフォルダを開きます
+6. その中身を全部、今使っているフォルダ (同じく exe が見えるフォルダ) に上書きします
+7. 上書きしたフォルダの `Rust Drops Miner JP.exe` を開きます
 
 同じフォルダに上書きすると、設定とログインが残ります。
 別のフォルダに置くと、設定とログインは最初からになります。

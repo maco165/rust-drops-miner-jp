@@ -5,7 +5,7 @@
 ## 守ること
 
 - 既存のファイルの変更は小さくします。この版だけの機能は新しいファイルに置き、既存のファイルからは数行で呼びます。元のツールの更新を取り込みやすくするためです
-- 視聴の通信の送り方、間隔、回数を変えません。見つからないようにする工夫も入れません
+- 視聴の通信の送り方、間隔、回数を変えません。見つかりにくくする工夫を、新しく足しません
 - 対象は Rust だけです
 - `cookies.jar`、`settings.json`、`logs` をコミットしません
 
@@ -98,7 +98,7 @@ Twitch には通信しません。画面の部品を作るテストでは、短�
 できるもの:
 
 - `dist\Rust Drops Miner JP\Rust Drops Miner JP.exe`
-- `dist\Rust Drops Miner JP.zip`。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
+- `dist\Rust-Drops-Miner-JP-v1.0.0.zip`。番号は `version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
 
 exe だけを作るときは `build.bat` を使います。
 `dist` の中の exe は、そのまま使わないでください。次のビルドで、隣に保存された設定とログインごと消えるためです。使うときは、フォルダを別の場所に写します。
@@ -119,7 +119,7 @@ push と公開は、持ち主の承認を得てから行います。[承認が�
 7. zip の SHA-256 を調べます
 
    ```
-   certutil -hashfile "dist\Rust Drops Miner JP.zip" SHA256
+   certutil -hashfile "dist\Rust-Drops-Miner-JP-v1.0.0.zip" SHA256
    ```
 
 8. GitHub の Releases で下書きを作ります。タグは `v1.0.0` の形にし、zip を作ったコミットに付けます

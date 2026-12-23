@@ -49,7 +49,7 @@
 | `python` と入力すると Microsoft Store が開く | [Python の公式の説明](https://docs.python.org/ja/3/using/windows.html#troubleshooting) を見ます |
 | `git` が見つからない、「No git executable found in PATH!」と出る | [Git](https://git-scm.com/downloads) を入れて、コマンドプロンプトを開き直します |
 | 「Failed to install requirements.」と出る | インターネットにつながっているか確かめ、`setup_env.bat` をもう一度開きます |
-| `run_dev.bat` を開いても窓が出ない | もう一度開き、質問に `y` と答えます。黒い窓に出た文を見ます |
+| `run_dev.bat` を開いても窓が出ない | `rust-drops-miner-jp` フォルダでコマンドプロンプトを開き、`env\Scripts\python main.py` と入力します。出た文を見ます |
 
 ## エラーの記録の場所
 
