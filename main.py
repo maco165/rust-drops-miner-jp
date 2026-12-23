@@ -25,6 +25,7 @@ if __name__ == "__main__":
     from translate import _
     from twitch import Twitch
     from settings import Settings
+    from consent import confirm_risk
     from version import __version__
     from updates import watch_releases
     from exceptions import CaptchaRequired
@@ -130,6 +131,9 @@ if __name__ == "__main__":
             f"There was an error while loading the settings file:\n\n{traceback.format_exc()}"
         )
         sys.exit(4)
+    # nothing starts until the risks are accepted
+    if not confirm_risk(root, settings):
+        sys.exit(0)
     # dummy window isn't needed anymore
     root.destroy()
     # get rid of unneeded objects
