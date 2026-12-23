@@ -398,3 +398,26 @@ def test_upstream_without_connection(repos, capsys):
     assert code == 1
     assert "ネットの接続を確かめて" in capsys.readouterr().out
     assert not (fork.path / "docs").exists()
+
+
+def test_failed_check_is_repeated_soon(monkeypatch, client):
+    monkeypatch.setattr(updates, "SETTING_INTERVAL", timedelta(seconds=0.01))
+    monkeypatch.setattr(updates, "RETRY_INTERVAL", timedelta(seconds=0.02))
+    results = [False, False, True]
+    calls = []
+
+    async def check_release(*args) -> bool:
+        calls.append(args)
+        return results[len(calls) - 1]
+
+    monkeypatch.setattr(updates, "check_release", check_release)
+
+    async def main() -> None:
+        task = asyncio.create_task(updates.watch_releases(client))
+        await wait_for(lambda: len(calls) >= 3)
+        await asyncio.sleep(0.2)
+        task.cancel()
+
+    asyncio.run(main())
+    # once it works, the next one is a day later
+    assert len(calls) == 3

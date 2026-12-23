@@ -23,6 +23,8 @@ logger = logging.getLogger("TwitchDrops")
 API_URL = "https://api.github.com/repos/maco165/rust-drops-miner-jp/releases/latest"
 RELEASES_URL = "https://github.com/maco165/rust-drops-miner-jp/releases"
 CHECK_INTERVAL = timedelta(hours=24)
+# after a failure, for example when there's no network yet right after Windows has started
+RETRY_INTERVAL = timedelta(minutes=30)
 # how often to look at the setting, so that switching it works without a restart
 SETTING_INTERVAL = timedelta(minutes=1)
 TIMEOUT = timedelta(seconds=10)
@@ -67,30 +69,34 @@ async def fetch_release(proxy: Any = None) -> dict[str, Any] | None:
     return release
 
 
-async def check_release(twitch: Twitch, announced: set[str]) -> None:
+async def check_release(twitch: Twitch, announced: set[str]) -> bool:
+    """
+    Returns False if it has to be repeated soon.
+    """
     try:
         release = await fetch_release(twitch.settings.proxy)
     except Exception as exc:
         # NOTE: the message could include the proxy address, so log just the type
         logger.info(f"Update check failed: {type(exc).__name__}")
-        return
+        return False
     if release is None:
         logger.info("Update check: no releases yet")
-        return
+        return True
     tag: str = release["tag_name"]
     latest, current = parse_version(tag), parse_version(JP_VERSION)
     if latest is None or current is None:
         logger.info("Update check: unknown version format")
-        return
+        return True
     if latest <= current:
         twitch.gui.status.set_version("最新の版です")
-        return
+        return True
     text = f"新しい版 {tag.removeprefix('v')} があります"
     link = release_link(release.get("html_url"))
     twitch.gui.status.set_version(text, link)
     if tag not in announced:
         announced.add(tag)
         twitch.print(f"{text}：{link}")
+    return True
 
 
 @task_wrapper
@@ -103,6 +109,6 @@ async def watch_releases(twitch: Twitch) -> None:
     next_check = loop.time()
     while True:
         if twitch.settings.check_updates and loop.time() >= next_check:
-            next_check = loop.time() + CHECK_INTERVAL.total_seconds()
-            await check_release(twitch, announced)
+            interval = CHECK_INTERVAL if await check_release(twitch, announced) else RETRY_INTERVAL
+            next_check = loop.time() + interval.total_seconds()
         await asyncio.sleep(SETTING_INTERVAL.total_seconds())
