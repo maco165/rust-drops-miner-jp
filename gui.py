@@ -35,6 +35,7 @@ if sys.platform == "darwin":
 
 from translate import _
 from cache import ImageCache
+from version import __version__
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
 from constants import (
@@ -440,6 +441,17 @@ class StatusBar:
         frame.grid(column=0, row=0, columnspan=3, sticky="nsew", padx=2)
         self._label = ttk.Label(frame)
         self._label.grid(column=0, row=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        self._version = ttk.Label(frame)
+        self._version.grid(column=1, row=0, sticky="e")
+
+    def set_version(self, text: str, link: str | None = None):
+        if link is None:
+            self._version.config(text=text, style="TLabel", cursor='')
+            self._version.unbind("<ButtonRelease-1>")
+        else:
+            self._version.config(text=text, style="Link.TLabel", cursor="hand2")
+            self._version.bind("<ButtonRelease-1>", lambda e: webopen(link))
 
     def update(self, text: str):
         self._label.config(text=text)
@@ -2143,6 +2155,8 @@ class HelpTab:
             link="https://github.com/maco165/rust-drops-miner-jp",
             text="https://github.com/maco165/rust-drops-miner-jp",
         ).grid(column=1, row=4, sticky="nsew")
+        ttk.Label(about, text="元のツールの版：", anchor="e").grid(column=0, row=5, sticky="nsew")
+        ttk.Label(about, text=__version__).grid(column=1, row=5, sticky="nsew")
         # Useful links
         links = ttk.LabelFrame(
             center_frame, padding=(4, 0, 4, 4), text=_("gui", "help", "links", "name")

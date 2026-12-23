@@ -12,7 +12,7 @@ from typing import Any, Dict, Literal, NewType, TYPE_CHECKING
 
 from yarl import URL
 
-from version import __version__
+from version import JP_VERSION
 
 if TYPE_CHECKING:
     from collections import abc  # noqa
@@ -131,7 +131,7 @@ PING_TIMEOUT = timedelta(seconds=10)
 ONLINE_DELAY = timedelta(seconds=120)
 WATCH_INTERVAL = timedelta(seconds=20)
 # Strings
-WINDOW_TITLE = f"Rust Drops Miner JP v{__version__}"
+WINDOW_TITLE = f"Rust Drops Miner JP v{JP_VERSION}"
 # Logging
 LOGGING_LEVELS = {
     0: logging.ERROR,

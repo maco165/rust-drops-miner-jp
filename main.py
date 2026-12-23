@@ -26,6 +26,7 @@ if __name__ == "__main__":
     from twitch import Twitch
     from settings import Settings
     from version import __version__
+    from updates import watch_releases
     from exceptions import CaptchaRequired
     from utils import lock_file, resource_path, set_root_icon
     from constants import LOGGING_LEVELS, SELF_PATH, FILE_FORMATTER, LOG_PATH, LOCK_PATH
@@ -159,6 +160,7 @@ if __name__ == "__main__":
 
         exit_status = 0
         client = Twitch(settings)
+        update_task = asyncio.create_task(watch_releases(client))
         loop = asyncio.get_running_loop()
         if sys.platform == "linux":
             loop.add_signal_handler(signal.SIGINT, lambda *_: client.gui.close())
@@ -178,6 +180,7 @@ if __name__ == "__main__":
             if sys.platform == "linux":
                 loop.remove_signal_handler(signal.SIGINT)
                 loop.remove_signal_handler(signal.SIGTERM)
+            update_task.cancel()
             client.print(_("gui", "status", "exiting"))
             await client.shutdown()
         if not client.gui.close_requested:
