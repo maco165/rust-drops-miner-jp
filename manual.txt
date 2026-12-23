@@ -1,5 +1,5 @@
 ###################################
-# Twitch Drops Miner (by DevilXD) #
+#       Rust Drops Miner JP       #
 ###################################
 
 Available command line arguments:

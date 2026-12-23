@@ -1079,7 +1079,7 @@ class ChannelList:
 
 
 class TrayIcon:
-    TITLE = "Twitch Drops Miner"
+    TITLE = "Rust Drops Miner JP"
 
     def __init__(self, manager: GUIManager, master: ttk.Widget):
         self._manager = manager
@@ -1560,7 +1560,7 @@ class _SettingsVars(TypedDict):
 
 
 class SettingsPanel:
-    AUTOSTART_NAME: str = "TwitchDropsMiner"
+    AUTOSTART_NAME: str = "RustDropsMinerJP"
     AUTOSTART_KEY: str = "HKCU/Software/Microsoft/Windows/CurrentVersion/Run"
 
     @cached_property
@@ -1913,7 +1913,7 @@ class SettingsPanel:
                     f"""
                     [Desktop Entry]
                     Type=Application
-                    Name=Twitch Drops Miner
+                    Name=Rust Drops Miner JP
                     Description=Mine timed drops on Twitch
                     Exec=sh -c '{self._get_autostart_path()}'
                     """
@@ -2088,13 +2088,13 @@ class HelpTab:
         about.columnconfigure(2, weight=1)
         # About - created by
         ttk.Label(
-            about, text="Application created by: ", anchor="e"
+            about, text="元のアプリの作者：", anchor="e"
         ).grid(column=0, row=0, sticky="nsew")
         LinkLabel(
             about, link="https://github.com/DevilXD", text="DevilXD"
         ).grid(column=1, row=0, sticky="nsew")
         # About - repo link
-        ttk.Label(about, text="Repository: ", anchor="e").grid(column=0, row=1, sticky="nsew")
+        ttk.Label(about, text="元のリポジトリ：", anchor="e").grid(column=0, row=1, sticky="nsew")
         LinkLabel(
             about,
             link="https://github.com/DevilXD/TwitchDropsMiner",
@@ -2104,7 +2104,9 @@ class HelpTab:
         ttk.Separator(
             about, orient="horizontal"
         ).grid(column=0, row=2, columnspan=3, sticky="nsew")
-        ttk.Label(about, text="Donate: ", anchor="e").grid(column=0, row=3, sticky="nsew")
+        ttk.Label(
+            about, text="元の作者への寄付：", anchor="e"
+        ).grid(column=0, row=3, sticky="nsew")
         LinkLabel(
             about,
             link="https://www.buymeacoffee.com/DevilXD",
@@ -2114,6 +2116,15 @@ class HelpTab:
             ),
             wraplength=self.WIDTH,
         ).grid(column=1, row=3, sticky="nsew")
+        # About - this build
+        ttk.Label(
+            about, text="この版 (非公式) と不具合の報告：", anchor="e"
+        ).grid(column=0, row=4, sticky="nsew")
+        LinkLabel(
+            about,
+            link="https://github.com/maco165/rust-drops-miner-jp",
+            text="https://github.com/maco165/rust-drops-miner-jp",
+        ).grid(column=1, row=4, sticky="nsew")
         # Useful links
         links = ttk.LabelFrame(
             center_frame, padding=(4, 0, 4, 4), text=_("gui", "help", "links", "name")
