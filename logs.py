@@ -46,6 +46,7 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     rf"""((?:device|session)[-_ ]?id{_SEP}){_VALUE}""",
     rf"""((?:device[-_]code|unique_id(?:_durable)?|persistent){_SEP}){_VALUE}""",
     rf"""(user[-_ ]?(?:id|ip){_SEP}){_VALUE}""",
+    rf"""(client[-_]?secret{_SEP}){_VALUE}""",
     r"""(password["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)""",
     # user ID as a part of a websocket topic, and of a drop claim ID
     r"""((?:presence|user-drop-events|onsite-notifications|community-points-user-v1)\.)\d+""",

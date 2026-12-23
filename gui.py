@@ -875,6 +875,8 @@ class ConsoleOutput:
         self._text.config(state="disabled")
 
     def print(self, message: str, *, error: bool = False):
+        # the output gets shown to others too, for example as a screenshot
+        message = logs.mask(message)
         stamp = datetime.now().strftime("%X")
         if '\n' in message:
             message = message.replace('\n', f"\n{stamp}: ")

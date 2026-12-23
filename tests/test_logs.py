@@ -250,6 +250,30 @@ def test_file_gets_more_than_the_screen(folder, tmp_path, monkeypatch):
 
 
 @needs_display
+def test_url_values_are_hidden_on_the_screen_too(folder, tmp_path, monkeypatch):
+    url = (
+        "https://usher.ttvnw.net/api/channel/hls/someone.m3u8"
+        f"?sig={TOKEN}&token=%7B%22user_id%22:{USER_ID},%22device_id%22:%22{DEVICE_ID}%22%7D"
+        f"&access_token={TOKEN}&client_secret={TOKEN}"
+    )
+
+    async def main():
+        manager = make_manager(tmp_path, monkeypatch)
+        try:
+            manager.print(f"printed ({url})")
+            logger.error(f"logged ({url})")
+            return on_screen(manager)
+        finally:
+            manager._root.destroy()
+
+    for content in (asyncio.run(main()), recorded(folder)):
+        for source in ("printed", "logged"):
+            # the host and the path are needed to find the cause
+            assert f"{source} (https://usher.ttvnw.net/api/channel/hls/someone.m3u8?" in content
+        assert not [secret for secret in SECRETS if secret in content]
+
+
+@needs_display
 def test_window_callback_errors_are_recorded(folder, tmp_path, monkeypatch):
     async def main():
         manager = make_manager(tmp_path, monkeypatch)
