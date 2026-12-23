@@ -30,10 +30,9 @@ if not exist "%dirpath%\env" (
 
 REM Activate the virtual environment and install requirements
 echo:
-echo Installing requirements.txt...
+echo Installing requirements.lock.txt...
 "%dirpath%\env\scripts\python" -m pip install -U pip
-"%dirpath%\env\scripts\pip" install wheel
-"%dirpath%\env\scripts\pip" install -r "%dirpath%\requirements.txt"
+"%dirpath%\env\scripts\pip" install --require-hashes -r "%dirpath%\requirements.lock.txt"
 if %errorlevel% NEQ 0 (
     echo:
     echo Failed to install requirements.
