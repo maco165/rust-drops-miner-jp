@@ -34,6 +34,11 @@ if not exist "%dirpath%\env\scripts\pyinstaller.exe" (
     )
 )
 
+REM Look for DLLs only in the system folders from now on. Otherwise, PyInstaller also bundles
+REM the copies of Windows DLLs that other applications (like a JDK) have available on PATH.
+setlocal
+set "PATH=%SystemRoot%\System32;%SystemRoot%"
+
 REM Run PyInstaller with the specified build spec file
 echo Building...
 "%dirpath%\env\scripts\pyinstaller" "%dirpath%\build.spec"
