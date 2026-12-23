@@ -6,6 +6,9 @@ from multiprocessing import freeze_support
 
 if __name__ == "__main__":
     freeze_support()
+    # start recording first, so that errors from the imports below are recorded too
+    import logs
+    logs.install()
     import io
     import os
     import sys
@@ -14,7 +17,6 @@ if __name__ == "__main__":
     import logging
     import argparse
     import warnings
-    import traceback
     import tkinter as tk
     from tkinter import messagebox
     from typing import NoReturn, TYPE_CHECKING
@@ -26,11 +28,10 @@ if __name__ == "__main__":
     from twitch import Twitch
     from settings import Settings
     from consent import confirm_risk
-    from version import __version__
     from updates import watch_releases
     from exceptions import CaptchaRequired
     from utils import lock_file, resource_path, set_root_icon
-    from constants import LOGGING_LEVELS, SELF_PATH, FILE_FORMATTER, LOG_PATH, LOCK_PATH
+    from constants import LOGGING_LEVELS, SELF_PATH, WINDOW_TITLE, LOG_PATH, LOCK_PATH
 
     if TYPE_CHECKING:
         from _typeshed import SupportsWrite
@@ -61,7 +62,12 @@ if __name__ == "__main__":
             try:
                 super().exit(status, message)  # sys.exit(2)
             finally:
-                messagebox.showerror("Argument Parser Error", self._message.getvalue())
+                if status == 0:
+                    messagebox.showinfo("Rust Drops Miner JP", self._message.getvalue())
+                else:
+                    messagebox.showerror(
+                        "起動オプションが正しくありません", self._message.getvalue()
+                    )
 
     class ParsedArgs(argparse.Namespace):
         _verbose: int
@@ -109,7 +115,7 @@ if __name__ == "__main__":
         SELF_PATH.name,
         description="A program that allows you to mine timed drops on Twitch.",
     )
-    parser.add_argument("--version", action="version", version=f"v{__version__}")
+    parser.add_argument("--version", action="version", version=WINDOW_TITLE)
     parser.add_argument("-v", dest="_verbose", action="count", default=0)
     parser.add_argument("--tray", action="store_true")
     parser.add_argument("--log", action="store_true")
@@ -125,11 +131,8 @@ if __name__ == "__main__":
     # load settings
     try:
         settings = Settings(args)
-    except Exception:
-        messagebox.showerror(
-            "Settings error",
-            f"There was an error while loading the settings file:\n\n{traceback.format_exc()}"
-        )
+    except Exception as exc:
+        logs.report(exc, "設定のファイル (settings.json) を読めないため、起動できません。")
         sys.exit(4)
     # nothing starts until the risks are accepted
     if not confirm_risk(root, settings):
@@ -154,16 +157,20 @@ if __name__ == "__main__":
             # that aren't ours. This always runs, unless the main logging level is DEBUG or lower.
             logging.getLogger().addHandler(logging.NullHandler())
         logger = logging.getLogger("TwitchDrops")
-        logger.setLevel(settings.logging_level)
+        # the file always needs at least INFO - 'logs.is_shown' limits what's on the screen
+        logger.setLevel(min(settings.logging_level, logging.INFO))
+        logs.set_shown_levels(settings)
         if settings.log:
             handler = logging.FileHandler(LOG_PATH)
-            handler.setFormatter(FILE_FORMATTER)
+            handler.setFormatter(logs.MaskedFormatter())
+            handler.addFilter(logs.is_shown)
             logger.addHandler(handler)
         logging.getLogger("TwitchDrops.gql").setLevel(settings.debug_gql)
         logging.getLogger("TwitchDrops.websocket").setLevel(settings.debug_ws)
 
         exit_status = 0
         client = Twitch(settings)
+        logs.set_client(client)
         update_task = asyncio.create_task(watch_releases(client))
         loop = asyncio.get_running_loop()
         if sys.platform == "linux":
@@ -175,11 +182,13 @@ if __name__ == "__main__":
             exit_status = 1
             client.prevent_close()
             client.print(_("error", "captcha"))
-        except Exception:
+        except Exception as exc:
             exit_status = 1
             client.prevent_close()
-            client.print("Fatal error encountered:\n")
-            client.print(traceback.format_exc())
+            logger.exception("Fatal error encountered:")
+            client.gui.output.show_notice(
+                logs.describe(exc, "エラーが起きたため、停止しました。")
+            )
         finally:
             if sys.platform == "linux":
                 loop.remove_signal_handler(signal.SIGINT)

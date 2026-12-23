@@ -33,6 +33,7 @@ if sys.platform == "win32":
 if sys.platform == "darwin":
     import AppKit
 
+import logs
 from translate import _
 from cache import ImageCache
 from version import __version__
@@ -78,7 +79,8 @@ class _TKOutputHandler(logging.Handler):
         self._output = output
 
     def emit(self, record):
-        self._output.print(self.format(record))
+        # NOTE: this skips GUIManager.print, because the record is in the file already
+        self._output.output.print(self.format(record), error=record.levelno >= logging.ERROR)
 
 
 class PlaceholderEntry(ttk.Entry):
@@ -832,17 +834,54 @@ class ConsoleOutput:
         )
         xscroll.config(command=self._text.xview)
         yscroll.config(command=self._text.yview)
-        self._text.grid(column=0, row=0, sticky="nsew")
+        self._text.grid(column=0, row=0, sticky="nsew", pady=(4, 0))
         xscroll.grid(column=0, row=1, sticky="ew")
         yscroll.grid(column=1, row=0, sticky="ns")
+        # 'place' keeps these on the header line, without affecting the layout of anything else
+        self._errors_only = IntVar(master, 0)
+        header = ttk.Frame(frame)
+        ttk.Checkbutton(
+            header, variable=self._errors_only, command=self._update_filter
+        ).grid(column=0, row=0, padx=(4, 0))
+        # NOTE: GUIManager removes the text from checkbuttons on some themes
+        ttk.Label(header, text="エラーだけ表示").grid(column=1, row=0, padx=(0, 8))
+        ttk.Button(
+            header, text="記録のフォルダを開く", style="Log.TButton", command=self._open_logs
+        ).grid(column=2, row=0)
+        header.place(relx=1, y=0, anchor="ne", bordermode="outside")
+        self._notice_shown: bool = False
+        # let the selection colors win over the error color
+        self._text.tag_raise("sel")
 
-    def print(self, message: str):
+    def _update_filter(self) -> None:
+        self._text.tag_configure("normal", elide=bool(self._errors_only.get()))
+        if not self._notice_shown:
+            self._text.see("end")
+
+    def _open_logs(self) -> None:
+        try:
+            logs.open_folder()
+        except OSError:
+            self.print("記録のフォルダを開けませんでした。", error=True)
+
+    def show_notice(self, message: str) -> None:
+        """
+        Shows a message at the very top, and keeps it in view.
+        """
+        self._notice_shown = True
+        self._text.config(state="normal")
+        self._text.insert("1.0", f"{message}\n\n", "error")
+        self._text.see("1.0")
+        self._text.config(state="disabled")
+
+    def print(self, message: str, *, error: bool = False):
         stamp = datetime.now().strftime("%X")
         if '\n' in message:
             message = message.replace('\n', f"\n{stamp}: ")
         self._text.config(state="normal")
-        self._text.insert("end", f"{stamp}: {message}\n")
-        self._text.see("end")  # scroll to the newly added line
+        self._text.insert("end", f"{stamp}: {message}\n", "error" if error else "normal")
+        if not self._notice_shown:
+            self._text.see("end")  # scroll to the newly added line
         self._text.config(state="disabled")
 
     def configure_theme(self, *, bg: str, fg: str, sel_bg: str, sel_fg: str):
@@ -854,6 +893,12 @@ class ConsoleOutput:
             selectbackground=sel_bg,
             selectforeground=sel_fg,
         )
+        # pick a red that's readable on the given background
+        dark = self._text.winfo_rgb(bg)[0] < 0x8000
+        self._text.tag_configure("error", foreground="#ff8a80" if dark else "#c00000")
+        self._text.tag_raise("sel")
+        # NOTE: styles are set per theme, so this has to be done after switching to one
+        ttk.Style(self._text).configure("Log.TButton", padding=(4, 0))
 
 
 class _Buttons(TypedDict):
@@ -2316,9 +2361,10 @@ class GUIManager:
         # register logging handler
         self._handler = _TKOutputHandler(self)
         self._handler.setFormatter(OUTPUT_FORMATTER)
+        self._handler.addFilter(logs.is_shown)
         logger = logging.getLogger("TwitchDrops")
         logger.addHandler(self._handler)
-        if (logging_level := logger.getEffectiveLevel()) < logging.ERROR:
+        if (logging_level := self._twitch.settings.logging_level) < logging.ERROR:
             self.print(f"Logging level: {logging.getLevelName(logging_level)}")
         # gracefully handle Windows shutdown closing the application
         if sys.platform == "win32":
@@ -2503,6 +2549,7 @@ class GUIManager:
     def print(self, message: str):
         # print to our custom output
         self.output.print(message)
+        logs.file_logger.info(message)
 
     def _set_title_bar_color(self, color: int) -> None:
         """

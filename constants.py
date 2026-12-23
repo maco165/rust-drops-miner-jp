@@ -101,6 +101,7 @@ SCRIPTS_PATH = Path(VENV_PATH, SYS_SCRIPTS)
 LANG_PATH = _resource_path("lang")
 # Other Paths
 LOG_PATH = Path(WORKING_DIR, "log.txt")
+LOGS_PATH = Path(WORKING_DIR, "logs")
 DUMP_PATH = Path(WORKING_DIR, "dump.dat")
 LOCK_PATH = Path(WORKING_DIR, "lock.file")
 CACHE_PATH = Path(WORKING_DIR, "cache")
