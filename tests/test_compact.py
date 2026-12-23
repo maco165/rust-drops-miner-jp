@@ -1,11 +1,12 @@
 """
-Checks the compact view and the progress in the window title.
+Checks the compact view, the progress on the taskbar button and the one in the window title.
 Nothing here connects to Twitch - the drops are made up.
 """
 from __future__ import annotations
 
 import os
 import sys
+import ctypes
 import asyncio
 from collections import abc
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import gui
+import taskbar
 import settings as settings_module
 from settings import Settings
 from constants import WINDOW_TITLE
@@ -22,7 +24,11 @@ from compact import window_title
 pytestmark = pytest.mark.skipif(
     sys.platform == "linux" and not os.environ.get("DISPLAY"), reason="needs a display"
 )
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 LONG = "とても長い名前の報酬 Very Long Reward Name " * 5
+HIDDEN, NORMAL, ERROR = 0, 2, 4
+# the tests replace it with a fake one
+REAL_TASKBAR_LIST = taskbar.TaskbarList
 
 
 def make_drop(name: str = "Rust Hoodie", *, current: int = 64, required: int = 120):
@@ -42,8 +48,32 @@ def make_drop(name: str = "Rust Hoodie", *, current: int = 64, required: int = 1
     )
 
 
+class FakeTaskbarList:
+    """Stands in for the part that calls Windows."""
+    calls: list[tuple] = []
+
+    def __init__(self) -> None:
+        self.calls.append(("create",))
+
+    def set_value(self, hwnd: int, completed: int, total: int) -> None:
+        self.calls.append(("value", hwnd, completed, total))
+
+    def set_state(self, hwnd: int, state: int) -> None:
+        self.calls.append(("state", hwnd, state))
+
+    def close(self) -> None:
+        self.calls.append(("close",))
+
+
 @pytest.fixture
-def run(tmp_path, monkeypatch) -> abc.Callable[..., None]:
+def calls(monkeypatch) -> list[tuple]:
+    monkeypatch.setattr(FakeTaskbarList, "calls", [])
+    monkeypatch.setattr(taskbar, "TaskbarList", FakeTaskbarList)
+    return FakeTaskbarList.calls
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, calls) -> abc.Callable[..., None]:
     monkeypatch.setattr(settings_module, "SETTINGS_PATH", tmp_path / "settings.json")
 
     def runner(check: abc.Callable[[gui.GUIManager], abc.Awaitable[None]], **options) -> None:
@@ -256,5 +286,122 @@ def test_title(run):
         assert manager.progress._vars["drop"]["remaining"].get().split()[0] == "0:55:00"
         manager.clear_drop()
         assert title() == WINDOW_TITLE
+
+    run(check)
+
+
+@windows_only
+def test_taskbar_calls(run, calls):
+    async def check(manager: gui.GUIManager) -> None:
+        hwnd = manager._handle
+        manager.clear_drop()
+        # there's no need for it yet
+        assert not calls
+        manager.display_drop(make_drop(current=30), countdown=False)
+        assert calls == [("create",), ("value", hwnd, 250, 1000), ("state", hwnd, NORMAL)]
+        calls.clear()
+        manager.clear_drop()
+        assert calls == [("state", hwnd, HIDDEN)]
+        calls.clear()
+        manager.tray.change_icon("active")
+        assert not calls
+        manager.tray.change_icon("error")
+        assert calls == [("value", hwnd, 1000, 1000), ("state", hwnd, ERROR)]
+        calls.clear()
+
+    run(check)
+    assert [call[0] for call in calls] == ["state", "close"]
+    assert calls[0][2] == HIDDEN
+
+
+@windows_only
+def test_taskbar_setting(run, calls):
+    async def check(manager: gui.GUIManager) -> None:
+        hwnd = manager._handle
+        manager.display_drop(make_drop(current=30), countdown=False)
+        manager.tray.change_icon("error")
+        assert not calls
+        variable = gui.IntVar(manager._root, 1)
+        manager.settings.update_option("taskbar_progress", variable)
+        assert calls == [("create",), ("value", hwnd, 250, 1000), ("state", hwnd, ERROR)]
+        calls.clear()
+        variable.set(0)
+        manager.settings.update_option("taskbar_progress", variable)
+        assert calls == [("state", hwnd, HIDDEN)]
+
+    run(check, taskbar_progress=False)
+
+
+@windows_only
+def test_taskbar_button_is_created_again(run, calls):
+    async def check(manager: gui.GUIManager) -> None:
+        user32 = ctypes.windll.user32
+        hwnd = manager._handle
+        message = user32.RegisterWindowMessageW("TaskbarButtonCreated")
+        manager.display_drop(make_drop(current=30), countdown=False)
+        calls.clear()
+        # what Windows does after coming back from the tray, or after Explorer restarts
+        user32.SendMessageW(hwnd, message, 0, 0)
+        assert calls == [
+            ("create",), ("value", hwnd, 250, 1000), ("state", hwnd, NORMAL), ("close",)
+        ]
+
+    run(check)
+
+
+@windows_only
+def test_taskbar_failures_are_ignored(run, monkeypatch):
+    async def check(manager: gui.GUIManager) -> None:
+        monkeypatch.setattr(taskbar, "TaskbarList", MagicMock(side_effect=OSError))
+        manager.display_drop(make_drop(), countdown=False)
+        broken = MagicMock()
+        broken.set_value.side_effect = OSError
+        monkeypatch.setattr(taskbar, "TaskbarList", MagicMock(return_value=broken))
+        manager.display_drop(make_drop(), countdown=False)
+        broken.set_value.assert_called_once()
+
+    run(check)
+
+
+@windows_only
+def test_real_taskbar_object(run, monkeypatch):
+    # a desktop without a taskbar refuses the initialization, but the rest can still be called
+    call = REAL_TASKBAR_LIST._call
+    results = []
+
+    def recorded_call(self, index: int, *args, **kwargs) -> None:
+        try:
+            call(self, index, *args, **kwargs)
+            results.append((index, True))
+        except OSError:
+            results.append((index, False))
+
+    monkeypatch.setattr(REAL_TASKBAR_LIST, "_call", recorded_call)
+    monkeypatch.setattr(taskbar, "TaskbarList", REAL_TASKBAR_LIST)
+
+    async def check(manager: gui.GUIManager) -> None:
+        manager.display_drop(make_drop(), countdown=False)
+        manager.tray.change_icon("error")
+        manager.taskbar.button_created()
+        manager._root.update()
+        assert manager.taskbar._list is not None
+
+    run(check)
+    indexes = [index for index, _success in results]
+    first, shown, released = [taskbar.HR_INIT], [9, 10], (taskbar.RELEASE, True)
+    # shown, turned red, created again, hidden and released
+    assert indexes == first + shown * 2 + first + shown + [2, 10, 2]
+    assert results.count(released) == 2
+
+
+@windows_only
+def test_real_taskbar_object_on_this_desktop(run, monkeypatch):
+    monkeypatch.setattr(taskbar, "TaskbarList", REAL_TASKBAR_LIST)
+
+    async def check(manager: gui.GUIManager) -> None:
+        manager.display_drop(make_drop(), countdown=False)
+        manager.tray.change_icon("error")
+        manager.taskbar.button_created()
+        manager.clear_drop()
 
     run(check)

@@ -37,6 +37,7 @@ import logs
 from translate import _
 from cache import ImageCache
 from version import __version__
+from taskbar import TaskbarProgress
 from compact import CompactView, window_title
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
@@ -1266,6 +1267,7 @@ class TrayIcon:
         if state not in self._icon_images:
             raise ValueError("Invalid icon state")
         self._icon_state = state
+        self._manager.taskbar.set_error(state == "error")
         if self.icon is not None:
             self.icon.icon = self._icon_images[state]
 
@@ -1912,6 +1914,8 @@ class SettingsPanel:
 
     def update_option(self, name: str, variable: IntVar) -> None:
         setattr(self._settings, name, bool(variable.get()))
+        if name == "taskbar_progress":
+            self._manager.taskbar.refresh()
 
     def update_dark_mode(self) -> None:
         self._settings.dark_mode = bool(self._vars["dark_mode"].get())
@@ -2344,6 +2348,7 @@ class GUIManager:
         buttons_frame = ttk.Frame(root_frame)
         buttons_frame.grid(column=0, row=0, sticky="ne")
         self.tray = TrayIcon(self, buttons_frame)
+        self.taskbar = TaskbarProgress(self)
         # Main tab
         main_frame = ttk.Frame(root_frame, padding=8)
         self.tabs.add_tab(main_frame, name=_("gui", "tabs", "main"))
@@ -2438,6 +2443,8 @@ class GUIManager:
         """
         if msg == win32con.WM_DESTROY:
             win32api.SetWindowLong(self._handle, win32con.GWL_WNDPROC, self.old_wnd_proc)
+        if msg == self.taskbar.created_message:
+            self.taskbar.button_created()
         if msg in self._message_map:
             return self._message_map[msg](w_param, l_param)
         return win32gui.CallWindowProc(self.old_wnd_proc, hwnd, msg, w_param, l_param)
@@ -2526,6 +2533,7 @@ class GUIManager:
         Closes the window. Invalidates the logger.
         """
         self.tray.stop()
+        self.taskbar.close()
         logging.getLogger("TwitchDrops").removeHandler(self._handler)
         self._root.destroy()
 
@@ -2557,12 +2565,14 @@ class GUIManager:
         # inventory overview is updated from within drops themselves via change events
         self.tray.update_title(drop)  # tray
         self.compact.update(drop)
+        self.taskbar.update(drop.progress)
         self._root.title(window_title(drop, subone=subone and not countdown))
 
     def clear_drop(self):
         self.progress.display(None)
         self.tray.update_title(None)
         self.compact.update(None)
+        self.taskbar.update(None)
         self._root.title(window_title(None))
 
     def print(self, message: str):
