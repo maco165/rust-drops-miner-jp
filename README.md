@@ -12,42 +12,42 @@
 >
 > 停止されて困る場合は使わないでください。[Rust の Drops のページ](https://twitch.facepunch.com/) から対象の配信をブラウザで見れば、このツールなしで受け取れます。
 
+## 始め方
+
+Windows 用です。使う前に [安全のための説明](docs/safety.md) を読んでください。
+
+| 選び方 | 向いている人 | 手順 |
+|---|---|---|
+| exe 版 (公開の準備中) | 簡単に始めたい人 | [exe 版の手順](docs/install.md#exe-版) |
+| ソース版 | 今すぐ使いたい人、中身を直したい人 | [ソース版の手順](docs/install.md#ソース版) |
+
+## 説明の一覧
+
+- [導入手順](docs/install.md): 入れ方、新しい版への替え方
+- [使い方](docs/usage.md): 画面の見方、設定、終わり方
+- [安全のための説明](docs/safety.md): 停止のおそれ、ログイン情報、通信先
+- [困ったとき](docs/troubleshooting.md): よくある問題と直し方
+- [直す人向けの説明](docs/maintain.md): 元のツールの取り込み、ビルド、公開
+
 ## 元のツールとの違い
 
 - 最初から日本語で表示します
 - Rust のキャンペーンだけを取得して表示します。ゲームの優先・除外の設定はありません
 - ほかのゲームの Drops は受け取りません。[Twitch のインベントリ](https://www.twitch.tv/drops/inventory) で自分で受け取ってください
+- 保存するログイン情報を暗号化します
 - ログイン、視聴の通信、Rust の Drops を受け取る仕組みは元のツールのままです
 
 ## 今の状態
 
-開発中です。Windows 11 と実際の Twitch アカウントで、ログインから視聴、Rust の Drops 1 つの受け取りまで動くことを確かめました (2026-12-24、Python 3.11)。
-exe はまだ配っていないので、ソースから起動します。
+開発中です。exe はまだ配っていないので、ソースから起動します。
 
-## 使い方 (Windows)
-
-1. [Git](https://git-scm.com/downloads) と [Python](https://www.python.org/downloads/) 3.10 以上を入れます。Python がまだ無ければ、次の順に入れます
-   1. Python のページの一番上のボタン「Download Python install manager」で取得したファイルを開き、「インストール」を押します
-   2. コマンドプロンプトを開いて `python` と打ちます。最新の Python が自動で入り、`>>>` と出たら閉じます。途中で PATH に追加するか聞かれたら、どちらを選んでもかまいません
-
-   Microsoft Store が開くなど、うまくいかないときは [Python の公式の説明](https://docs.python.org/ja/3/using/windows.html#troubleshooting) を見てください
-2. コマンドプロンプトで取得します
-
-   ```
-   git clone https://github.com/maco165/rust-drops-miner-jp
-   ```
-
-3. フォルダの中の `setup_env.bat` を開き、必要な部品を入れます
-4. `run_dev.bat` を開き、質問に `n` と答えると起動します
-5. 開いたブラウザ (Chrome か Edge など) で Twitch にログインします
-6. 「インベントリ」タブで、Rust のキャンペーンが「リンク済み」か確かめます。「リンクされていない」と出ていたら、その文字を押して連携し、「設定」タブの「再読み込み」を押します
-
-- `cookies.jar` にはログインの情報が入っています。人に渡さないでください
-- 使っている間に同じアカウントでほかの配信を見ると、進み具合が正しく出ないことがあります
+確かめたのは、Windows 11 と Python 3.11 で、実際の Twitch アカウントを使い、ログインから視聴、Rust の Drops 1 つの受け取りまで動くことです (2026-12-24)。
+ほかの環境では確かめていません。
 
 ## 不具合の報告
 
 この版の不具合は、[このリポジトリの Issues](https://github.com/maco165/rust-drops-miner-jp/issues) に書いてください。
+書く前に [報告のしかた](docs/troubleshooting.md#報告のしかた) を見てください。
 元の作者は改変版のサポートをしていません。元のリポジトリには書かないでください。
 
 ## ライセンス
@@ -56,5 +56,6 @@ exe はまだ配っていないので、ソースから起動します。
 
 `setup_env.bat` が入れる部品は、このリポジトリには含まれず、それぞれのライセンスに従います。
 主なものは zendriver (AGPL-3.0)、pystray (LGPL-3.0)、aiohttp (Apache-2.0 と MIT)、Pillow (MIT-CMU)、truststore (MIT)、pywin32 (PSF) です。
+exe 版にはこれらの部品が入るため、exe 全体は AGPL-3.0 の条件で配ります。
 
 Twitch、Facepunch Studios、DevilXD さんとは関係ありません。
