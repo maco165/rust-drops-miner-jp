@@ -137,6 +137,8 @@ class _AuthState:
             # but this would have to be tested first. This below is a reminder to do that first.
             raise RuntimeError("Browser login has only been tested for the ANDROID_APP client")
 
+        # the login can't be seen from the tray, or in the compact view
+        self._twitch.gui.grab_attention(sound=False)
         while True:
             gui_print(_("login", "browser", "startup"))
             # login_data = await login_form.ask_login()
@@ -186,11 +188,11 @@ class _AuthState:
                     match = re.search(r'#access_token=(\w+)', str(browser.main_tab.url), re.I)
                     if match is not None:
                         return match.group(1)
-                    gui_print(_("login", "browser", "no_token"))
+                    gui_print(_("login", "browser", "no_token"), error=True)
                 else:
-                    gui_print(_("login", "browser", "closed_window"))
+                    gui_print(_("login", "browser", "closed_window"), error=True)
             except FileNotFoundError:
-                gui_print(_("login", "browser", "not_found"))
+                gui_print(_("login", "browser", "not_found"), error=True)
             finally:
                 if browser is not None:
                     await browser.stop()
@@ -634,11 +636,11 @@ class Twitch:
         """
         self.gui.prevent_close()
 
-    def print(self, message: str):
+    def print(self, message: str, *, error: bool = False):
         """
         Can be used to print messages within the GUI.
         """
-        self.gui.print(message)
+        self.gui.print(message, error=error)
 
     def save(self, *, force: bool = False) -> None:
         """
@@ -1346,7 +1348,9 @@ class Twitch:
                     raw_response = await response.read()  # noqa
                     yield response
                     return
-                self.print(_("error", "site_down").format(seconds=round(delay)))
+                self.print(
+                    _("error", "site_down").format(seconds=round(delay)), error=True
+                )
             except aiohttp.ClientConnectorCertificateError:
                 # for a case where SSL verification fails
                 raise
@@ -1357,7 +1361,8 @@ class Twitch:
                 if backoff.steps > 1:
                     # just so that quick retries that sometimes happen, aren't shown
                     self.print(
-                        _("error", "no_connection").format(seconds=round(delay), url=str(url))
+                        _("error", "no_connection").format(seconds=round(delay), url=str(url)),
+                        error=True,
                     )
             finally:
                 if response is not None:

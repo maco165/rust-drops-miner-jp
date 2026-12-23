@@ -181,7 +181,7 @@ if __name__ == "__main__":
         except CaptchaRequired:
             exit_status = 1
             client.prevent_close()
-            client.print(_("error", "captcha"))
+            client.print(_("error", "captcha"), error=True)
         except Exception as exc:
             exit_status = 1
             client.prevent_close()

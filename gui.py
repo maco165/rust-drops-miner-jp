@@ -2575,10 +2575,10 @@ class GUIManager:
         self.taskbar.update(None)
         self._root.title(window_title(None))
 
-    def print(self, message: str):
+    def print(self, message: str, *, error: bool = False):
         # print to our custom output
-        self.output.print(message)
-        logs.file_logger.info(message)
+        self.output.print(message, error=error)
+        logs.file_logger.log(logging.ERROR if error else logging.INFO, message)
 
     def _set_title_bar_color(self, color: int) -> None:
         """
