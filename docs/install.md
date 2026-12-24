@@ -1,7 +1,6 @@
 # 導入手順
 
 簡単に始めたい人は [exe 版](#exe-版)、今すぐ使いたい人や中身を直したい人は [ソース版](#ソース版) を選びます。
-exe 版は公開の準備中で、まだダウンロードできません。
 
 始める前に [安全のための説明](safety.md) を読んでください。使うと、Twitch のアカウントが停止されるおそれがあります。
 
@@ -29,11 +28,8 @@ OneDrive で同期されるフォルダには置かないでください。
 
 ## exe 版
 
-> [!NOTE]
-> 公開の準備中です。[Releases](https://github.com/maco165/rust-drops-miner-jp/releases) に zip が出るまでは、[ソース版](#ソース版) を使ってください。
-
 1. [Releases](https://github.com/maco165/rust-drops-miner-jp/releases) を開きます
-2. 一番新しい版の zip をダウンロードします
+2. 一番新しい版の `Rust-Drops-Miner-JP-v(番号)-windows.zip` をダウンロードします
 3. [入手元と SHA-256 を確かめます](#ファイルの確かめ方)
 4. ダウンロードした zip を右クリックします
 5. 「すべて展開」を選びます

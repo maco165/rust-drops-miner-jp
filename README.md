@@ -1,5 +1,9 @@
 # Rust Drops Miner JP
 
+[![exe 版をダウンロード (Windows 用)](https://img.shields.io/badge/%E2%AC%87%20exe%20%E7%89%88%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Windows%20%E7%94%A8-2ea44f?style=for-the-badge)](https://github.com/maco165/rust-drops-miner-jp/releases/latest)
+
+入れ方は [導入手順](docs/install.md#exe-版) にあります。開く前に、下の注意を読んでください。
+
 [![動作確認 2026-12-24](https://img.shields.io/badge/%E5%8B%95%E4%BD%9C%E7%A2%BA%E8%AA%8D-2026--12--24-2ea44f)](#今の状態)
 [![対応 Windows 11](https://img.shields.io/badge/%E5%AF%BE%E5%BF%9C-Windows%2011-0078d4)](#今の状態)
 [![Python 3.11 以上](https://img.shields.io/badge/Python-3.11%20%E4%BB%A5%E4%B8%8A-3776ab)](docs/install.md#ソース版)
@@ -64,7 +68,7 @@ flowchart LR
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart TD
-    A(["安全のための説明を読む"]) -->|"簡単に始めたい"| C["<b>exe 版</b> (公開の準備中)<br>zip を展開して、exe を開く"]
+    A(["安全のための説明を読む"]) -->|"簡単に始めたい"| C["<b>exe 版</b><br>zip を展開して、exe を開く"]
     A -->|"今すぐ使いたい"| D["<b>ソース版</b><br>Git と Python を入れる"]
     D --> E["setup_env.bat で準備して<br>run_dev.bat で起動する"]
     C --> F["最初の確認画面を読んで<br>「始める」を押す"]
@@ -159,12 +163,10 @@ flowchart TD
 | | 状態 |
 |---|---|
 | ソース版 | 使えます |
-| exe 版 | 公開の準備中です。まだダウンロードできません |
-| 確かめた環境 | Windows 11 と Python 3.11 |
+| exe 版 | [使えます](https://github.com/maco165/rust-drops-miner-jp/releases/latest) (Windows 用) |
+| 確かめた環境 | Windows 11。ソース版は Python 3.11 で確かめました |
 | Linux と mac | [試作](docs/install.md#linux-と-mac) です。Linux は起動とログインのページまで確かめました。mac では動かしていません |
-| 実際のアカウントで確かめたこと (2026-12-24) | ログイン、視聴、Rust の Drops の受け取り、起動し直したときのログインの引き継ぎ |
-
-この確認のあとに、安全の見直しで一部を変えました。変えた所は、見本のデータでのテストでも確かめています。
+| 実際のアカウントで確かめたこと (2026-12-24) | ソース版と exe 版で、ログイン、視聴、Rust の Drops の受け取り、起動し直したときのログインの引き継ぎ |
 
 ## 不具合の報告
 
