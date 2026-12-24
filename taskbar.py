@@ -5,6 +5,8 @@ import ctypes
 from uuid import UUID
 from typing import Any, TYPE_CHECKING
 
+from constants import IS_PACKAGED
+
 if TYPE_CHECKING:
     from gui import GUIManager
 
@@ -23,6 +25,17 @@ SET_PROGRESS_STATE = 10
 NO_PROGRESS = 0
 NORMAL = 2
 ERROR = 4
+APP_ID = "RustDropsMinerJP"
+
+
+def set_app_id() -> None:
+    """
+    Gives the source version a taskbar button of its own, which shows the icon of the window.
+    Otherwise Windows takes it for Python and shows that icon. The exe already has its own one.
+    This has to be called before the first window is created.
+    """
+    if sys.platform == "win32" and not IS_PACKAGED:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
 
 class TaskbarList:

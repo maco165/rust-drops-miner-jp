@@ -28,6 +28,7 @@ if __name__ == "__main__":
     from twitch import Twitch
     from settings import Settings
     from consent import confirm_risk
+    from taskbar import set_app_id
     from updates import watch_releases
     from exceptions import CaptchaRequired
     from utils import lock_file, resource_path, set_root_icon
@@ -108,6 +109,7 @@ if __name__ == "__main__":
     # handle input parameters
     # NOTE: parser output is shown via message box
     # we also need a dummy invisible window for the parser
+    set_app_id()
     root = tk.Tk()
     root.overrideredirect(True)
     root.withdraw()

@@ -8,6 +8,8 @@ import os
 import sys
 import ctypes
 import asyncio
+import subprocess
+from pathlib import Path
 from collections import abc
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -29,6 +31,15 @@ LONG = "とても長い名前の報酬 Very Long Reward Name " * 5
 HIDDEN, NORMAL, ERROR = 0, 2, 4
 # the tests replace it with a fake one
 REAL_TASKBAR_LIST = taskbar.TaskbarList
+# the ID stays until the process ends, so a separate one has to try it
+PRINT_APP_ID = """
+import sys, ctypes, taskbar
+taskbar.IS_PACKAGED = sys.argv[1] == "exe"
+taskbar.set_app_id()
+app_id = ctypes.c_wchar_p()
+ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(app_id))
+print(app_id.value)
+"""
 
 
 def make_drop(name: str = "Rust Hoodie", *, current: int = 64, required: int = 120):
@@ -421,3 +432,13 @@ def test_real_taskbar_object_on_this_desktop(run, monkeypatch):
         manager.clear_drop()
 
     run(check)
+
+
+@windows_only
+@pytest.mark.parametrize("version, app_id", [("source", taskbar.APP_ID), ("exe", "None")])
+def test_taskbar_button_of_its_own(version, app_id):
+    result = subprocess.run(
+        [sys.executable, "-c", PRINT_APP_ID, version],
+        cwd=Path(taskbar.__file__).parent, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == app_id
