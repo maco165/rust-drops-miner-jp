@@ -131,6 +131,34 @@ Microsoft Store が開くなど、Python がうまく入らないときは [Pyth
 
 設定とログインは残ります。
 
+## Linux と mac
+
+> [!NOTE]
+> 試作です。Linux (Ubuntu 24.04) では、起動して Twitch のログインのページが開くところまで確かめました。実際のアカウントでの視聴と受け取りは、まだ確かめていません。
+> mac では、まだ動かしていません。
+
+ソース版だけです。
+
+1. Git、Python 3.11 以上と、Chrome、Edge、Brave のどれかを入れます。Ubuntu では、次の文で Git と Python がそろいます
+
+   ```
+   sudo apt install git python3-venv python3-tk
+   ```
+
+2. 次の文を、1 行ずつ入力します
+
+   ```
+   git clone https://github.com/maco165/rust-drops-miner-jp
+   cd rust-drops-miner-jp
+   ./setup_env.sh
+   ./run_dev.sh
+   ```
+
+3. [ログインと最初の確認](#ログインと最初の確認) に進みます
+
+新しい版に替えるときは、`git pull`、`./setup_env.sh`、`./run_dev.sh` の順に入力します。
+Windows 版と違う所は [使い方](usage.md#linux-と-mac-での違い) にあります。
+
 ## ログインと最初の確認
 
 1. アプリが開いたブラウザで、Twitch にログインします。ふだんのブラウザとは別の、空の状態で開くので、いつもログインしている人も入力が要ります
@@ -152,3 +180,5 @@ Microsoft Store が開くなど、Python がうまく入らないときは [Pyth
 2. [ログインを取り消します](safety.md#ログインの取り消し方)
 3. アプリを[終了します](usage.md#終わり方)
 4. アプリのフォルダを削除します
+
+Linux と mac では、OS の保管庫 (キーリング、キーチェーン) に「Rust Drops Miner JP (ログイン情報の鍵)」が残ります。気になるときは、保管庫の画面で消してください。

@@ -6,6 +6,7 @@
 [![ゲーム Rust](https://img.shields.io/badge/%E3%82%B2%E3%83%BC%E3%83%A0-Rust-ce422b)](https://twitch.facepunch.com/)
 [![元のツール TwitchDropsMiner](https://img.shields.io/badge/%E5%85%83%E3%81%AE%E3%83%84%E3%83%BC%E3%83%AB-TwitchDropsMiner-9146ff)](https://github.com/DevilXD/TwitchDropsMiner)
 [![ライセンス MIT](https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-MIT-6e7781)](#ライセンス)
+[![安全性の確認 Claude Opus 5.6](https://img.shields.io/badge/%E5%AE%89%E5%85%A8%E6%80%A7%E3%81%AE%E7%A2%BA%E8%AA%8D-Claude%20Opus%205.6-d97757?logo=claude&logoColor=white)](#安全性)
 
 ゲーム Rust の Twitch Drops を、自動で進めて受け取る Windows 用のツールです。
 [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner) を元にした、個人の非公式の改変版です。
@@ -51,7 +52,7 @@ flowchart LR
 | 新しい版 | 自分で見に行く | **画面でお知らせ** |
 | 入れる部品 | 多くは、その時の最新の版 | **確かめた版に固定** |
 | Twitch にすぐ切られたとき | 待たずにつなぎ直す | **間を空けてつなぎ直す** |
-| 使える OS | Windows、macOS、Linux | Windows |
+| 使える OS | Windows、macOS、Linux | Windows ([Linux と mac は試作](docs/install.md#linux-と-mac)) |
 
 - **変えていない所**: ログイン、視聴の通信、Drops を受け取る仕組みは元のツールのままです。視聴の通信を送る `app/channel.py` は、1 行も変えていません
 - ゲームの優先・除外の設定はありません。ほかのゲームの Drops は、[Twitch のインベントリ](https://www.twitch.tv/drops/inventory) で自分で受け取ってください
@@ -79,6 +80,7 @@ flowchart TD
 | 停止のおそれ、ログイン情報、通信先 | [安全のための説明](docs/safety.md) |
 | うまく動かないとき | [困ったとき](docs/troubleshooting.md) |
 | 元のツールの取り込み、ビルド、公開 | [直す人向けの説明](docs/maintain.md) |
+| AI に作業を頼むときのきまり | [AGENTS.md](AGENTS.md) |
 
 ## 安全性
 
@@ -103,7 +105,8 @@ flowchart TD
 - **アカウントに対して行うこと**: 視聴しているように見せる通信、Rust の Drops の受け取り、ログインの取り消しだけです。フォローやチャットはしません
 - **入れる部品**: 確かめた版だけが入ります。中身が 1 文字でも違うと、導入が止まります
 
-2026-12-24 に、元のツールから引き継いだ部分も含めた全部のコードを AI (Claude) で見直し、見つかった問題を直しました。安全を保証するものではありません。
+**安全性の確認をしたのは、AI の Claude です。モデルは Opus 5.6 です。** 2026-12-24 に、元のツールから引き継いだ部分も含めた全部のコードを読み、見つかった問題を直しました。
+AI による確認なので、安全を保証するものではありません。
 
 **防げないこと**
 
@@ -157,7 +160,8 @@ flowchart TD
 |---|---|
 | ソース版 | 使えます |
 | exe 版 | 公開の準備中です。まだダウンロードできません |
-| 確かめた環境 | Windows 11 と Python 3.11。ほかの環境では確かめていません |
+| 確かめた環境 | Windows 11 と Python 3.11 |
+| Linux と mac | [試作](docs/install.md#linux-と-mac) です。Linux は起動とログインのページまで確かめました。mac では動かしていません |
 | 実際のアカウントで確かめたこと (2026-12-24) | ログイン、視聴、Rust の Drops の受け取り、起動し直したときのログインの引き継ぎ |
 
 この確認のあとに、安全の見直しで一部を変えました。変えた所は、見本のデータでのテストでも確かめています。
@@ -176,4 +180,4 @@ flowchart TD
 主なものは zendriver (AGPL-3.0)、pystray (LGPL-3.0)、aiohttp (Apache-2.0 と MIT)、Pillow (MIT-CMU)、truststore (MIT)、pywin32 (BSD 形式) です。
 exe 版にはこれらの部品が入るため、exe 全体は AGPL-3.0 の条件で配ります。
 
-Twitch、Facepunch Studios、DevilXD さんとは関係ありません。
+Twitch、Facepunch Studios、DevilXD さん、Anthropic とは関係ありません。
