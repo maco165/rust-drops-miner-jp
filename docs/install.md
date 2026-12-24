@@ -139,7 +139,7 @@ Microsoft Store が開くなど、Python がうまく入らないときは [Pyth
 
 ソース版だけです。
 
-1. Git、Python 3.11 以上と、Chrome、Edge、Brave のどれかを入れます。Ubuntu では、次の文で Git と Python がそろいます
+1. Git、Python 3.11 以上と、Chrome、Edge、Brave のどれかを入れます。mac の Python は [python.org](https://www.python.org/downloads/macos/) のものを使います。Ubuntu では、次の文で Git と Python がそろいます
 
    ```
    sudo apt install git python3-venv python3-tk
