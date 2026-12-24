@@ -634,6 +634,9 @@ class LoginForm:
         # there's nothing to press after logging in, so don't let it look like there is
         name = "button" if user_id is None else "logged_in"
         self._button.config(text=_("gui", "login", name))
+        if user_id is not None:
+            # after a login in the browser, something is still waiting for a press
+            self._confirm.set()
 
 
 class _BaseVars(TypedDict):
