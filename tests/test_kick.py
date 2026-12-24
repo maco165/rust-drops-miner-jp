@@ -277,7 +277,7 @@ def test_browser_with_a_window(server, browser, monkeypatch):
     assert not browser.ready and not browser.is_receiving()
     assert browser.play(f"{server.url}/a", kick_browser.CORNER) is True
     area = win32api.GetMonitorInfo(win32api.MonitorFromPoint((0, 0)))["Work"]
-    assert look(browser) == (False, (area[2] - 400, area[3] - 300, area[2], area[3]))
+    assert look(browser) == (False, (area[2] - 180, area[3] - 60, area[2], area[3]))
     assert browser.ready and browser.is_receiving() and not browser.is_minimized()
     # another stream takes its place, and that's where the user has moved it to
     window, = browser._find_windows()

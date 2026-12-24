@@ -40,7 +40,8 @@ DOMAIN = "kick.com"
 LOGIN_COOKIE = "session_token"
 BROWSERS = "chrome.exe", "msedge.exe", "brave.exe"
 HIDDEN, MINIMIZED, CORNER = WAYS = "hidden", "minimized", "corner"
-SIZE = 400, 300
+# little more than the title bar - without any of the page below it, Chrome tells the page that it can't be seen
+SIZE = 180, 60
 # a stream doesn't start in a window that can't be seen, so that has to wait
 START_TIME = 15  # seconds
 # for as long, it could still be showing what it has already
