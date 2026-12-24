@@ -14,6 +14,7 @@ from contextlib import suppress
 from datetime import date, timedelta
 from typing import Any, TYPE_CHECKING
 
+import unix
 from constants import FILE_FORMATTER, IS_PACKAGED, LOGS_PATH
 
 if TYPE_CHECKING:
@@ -54,8 +55,9 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     r"""()\b\d+(?=(?:#|%23)[0-9a-f]{8}-[0-9a-f]{4}-)""",
     # proxy credentials
     r"""(://)[^\s/@]+(?=@)""",
-    # name of the Windows user within a path - it's often the real name of a person
+    # name of the user within a path - it's often the real name of a person
     r"""(\b[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/))[^\\/:*?"'<>|\r\n]+""",
+    r"""((?:(?<![\w.:/-])|(?<=file://))(?:/mnt/[a-z])?/(?:home|users)/)[^\s/:"'<>|]+""",
 )]
 
 _client: Twitch | None = None
@@ -228,9 +230,11 @@ def describe(exc: BaseException, what: str) -> str:
         location = f"{LOGS_PATH.name} に書き込めませんでした"
     else:
         location = str(Path(LOGS_PATH.name, Path(_handler.baseFilename).name))
-    return (
-        f"{what}\n原因: {reason}\n記録: アプリのフォルダの {location}\n知らせる先: {ISSUES_URL}"
-    )
+    if IS_PACKAGED and sys.platform == "darwin":
+        folder = "ホームの Library/Application Support/Rust Drops Miner JP"
+    else:
+        folder = "アプリのフォルダ"
+    return f"{what}\n原因: {reason}\n記録: {folder}の {location}\n知らせる先: {ISSUES_URL}"
 
 
 def report(exc: BaseException, what: str = "エラーが起きたため、アプリを終了します。") -> None:
@@ -259,5 +263,4 @@ def open_folder() -> None:
     if sys.platform == "win32":
         os.startfile(LOGS_PATH)
     else:
-        from utils import webopen
-        webopen(LOGS_PATH.as_uri())
+        unix.open_folder(LOGS_PATH)

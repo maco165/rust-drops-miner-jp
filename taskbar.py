@@ -63,10 +63,12 @@ class TaskbarList:
             self.close()
             raise
 
-    def _call(self, index: int, *args: Any, restype: Any = ctypes.HRESULT) -> None:
+    def _call(self, index: int, *args: Any, restype: Any = None) -> None:
         vtable = ctypes.cast(
             self._pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
         ).contents
+        # NOTE: this one exists only on Windows, so it can't be the default above
+        restype = restype or ctypes.HRESULT
         prototype = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *(type(arg) for arg in args))
         prototype(vtable[index])(self._pointer, *args)
 

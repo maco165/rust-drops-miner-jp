@@ -46,7 +46,6 @@ def root():
     root.destroy()
 
 
-@windows_only
 @pytest.mark.parametrize("link, opens", [
     ("https://twitch.facepunch.com/", True),
     ("HTTP://example.com", True),

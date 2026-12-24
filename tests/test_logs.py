@@ -196,7 +196,7 @@ def test_unwritable_folder_does_not_break_anything(folder):
 def test_unhandled_exceptions_are_recorded(folder):
     sys.excepthook(ValueError, ValueError(f"from main access_token={TOKEN}"), None)
     message = logs.show_error.call_args.args[0]
-    assert f"{folder.name}\\" in message and logs.ISSUES_URL in message
+    assert f"{folder.name}{os.sep}" in message and logs.ISSUES_URL in message
     assert TOKEN not in message
     logs.show_error.reset_mock()
 

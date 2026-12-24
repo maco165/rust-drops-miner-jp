@@ -283,8 +283,8 @@ def json_save(path: Path, contents: Mapping[Any, Any], *, sort: bool = False) ->
 
 def webopen(url: URL | str):
     url_str = str(url)
-    if sys.platform == "win32" and not re.match(r"https?://\w", url_str, re.IGNORECASE):
-        # Windows would open files and start programs too, and some of the links come from Twitch
+    if not re.match(r"https?://\w", url_str, re.IGNORECASE):
+        # the system would open files and start programs too, and some of the links come from Twitch
         logger.error("Web ページではないリンクなので、開きませんでした。")
         return
     if IS_PACKAGED and sys.platform == "linux":

@@ -12,6 +12,7 @@ from typing import Any, Dict, Literal, NewType, TYPE_CHECKING
 
 from yarl import URL
 
+from unix import data_folder
 from version import JP_VERSION
 
 if TYPE_CHECKING:
@@ -93,6 +94,8 @@ else:
     if SELF_PATH.stem == "pyinstaller" or SELF_PATH.name == "gui.py":
         SELF_PATH = Path(__file__).with_name("main.py").resolve()
 WORKING_DIR = SELF_PATH.parent
+if IS_PACKAGED and sys.platform == "darwin":
+    WORKING_DIR = data_folder()
 # Development paths
 VENV_PATH = Path(WORKING_DIR, "env")
 SITE_PACKAGES_PATH = Path(VENV_PATH, SYS_SITE_PACKAGES)

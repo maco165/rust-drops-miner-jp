@@ -6,6 +6,8 @@ from multiprocessing import freeze_support
 
 if __name__ == "__main__":
     freeze_support()
+    import unix
+    unix.prepare()
     # start recording first, so that errors from the imports below are recorded too
     import logs
     logs.install()
