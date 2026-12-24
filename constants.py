@@ -88,7 +88,8 @@ else:
     # NOTE: pyinstaller will set sys.argv[0] to its own executable when building
     # NOTE: sys.argv[0] will point to gui.py when running the gui.py directly for GUI debug
     # detect these and use __file__ and main.py redirection instead
-    SELF_PATH = Path(sys.argv[0]).resolve()
+    # NOTE: if the EXE is found through PATH, sys.argv[0] is just its name, without the folder
+    SELF_PATH = Path(sys.executable if IS_PACKAGED else sys.argv[0]).resolve()
     if SELF_PATH.stem == "pyinstaller" or SELF_PATH.name == "gui.py":
         SELF_PATH = Path(__file__).with_name("main.py").resolve()
 WORKING_DIR = SELF_PATH.parent
