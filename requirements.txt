@@ -1,9 +1,13 @@
 aiohttp>=3.9,<4.0
 Pillow
-pystray
 truststore
 zendriver
 
 # environment-dependent dependencies
-PyGObject<3.51; sys_platform == "linux"  # required for better system tray support on Linux
+pystray; sys_platform == "win32"
 pywin32; sys_platform == "win32"
+# the login is encrypted by Windows itself, but not by the others
+cryptography; sys_platform != "win32"
+SecretStorage; sys_platform == "linux"
+pyobjc-framework-Security; sys_platform == "darwin"
+pyobjc-framework-Cocoa; sys_platform == "darwin"
