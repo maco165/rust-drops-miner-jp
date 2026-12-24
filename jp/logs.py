@@ -57,7 +57,7 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     r"""(://)[^\s/@]+(?=@)""",
     # name of the user within a path - it's often the real name of a person
     r"""(\b[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/))[^\\/:*?"'<>|\r\n]+""",
-    r"""((?:(?<![\w.:/-])|(?<=file://))(?:/mnt/[a-z])?/(?:home|users)/)[^\s/:"'<>|]+""",
+    r"""((?:(?<![\w.:/-])|(?<=file://))(?:/mnt/[a-z])?/(?:home|users|media|run/media)/)[^\s/:"'<>|]+""",
 )]
 
 _client: Twitch | None = None

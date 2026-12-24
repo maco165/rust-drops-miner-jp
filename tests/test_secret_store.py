@@ -24,7 +24,10 @@ SECRET = "fake-token-abc"
 # asks the real one, in a separate process each time
 REAL = """
 import sys, secret_store
-secret_store._ATTRIBUTES = {"application": "test-only"}
+if sys.platform == "darwin":
+    secret_store._ITEM[secret_store.Security.kSecAttrService] = "test-only"
+else:
+    secret_store._ATTRIBUTES = {"application": "test-only"}
 data = sys.stdin.buffer.read()
 sys.stdout.buffer.write(getattr(secret_store, sys.argv[1])(data))
 """

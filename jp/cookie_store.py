@@ -98,13 +98,15 @@ def _retry(func: abc.Callable[[], _T]) -> _T:
     return func()
 
 
-def _write(jar: CookieJar, path: Path) -> None:
+def _encrypt(jar: CookieJar) -> bytes:
     if sys.platform == "win32":
-        data = HEADER + win32crypt.CryptProtectData(
+        return HEADER + win32crypt.CryptProtectData(
             _dump(jar), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN
         )
-    else:
-        data = secret_store.protect(_dump(jar))
+    return secret_store.protect(_dump(jar))
+
+
+def _write(data: bytes, path: Path) -> None:
     new_path = path.with_name(f"{path.name}.new")
     try:
         with new_path.open("wb") as file:
@@ -127,7 +129,7 @@ def save_cookies(jar: CookieJar, path: Path) -> None:
             # The saved login couldn't be read this time, or was made on another PC.
             # Leave it alone until there's a new one to replace it with.
             return
-        _write(jar, path)
+        _write(_encrypt(jar), path)
     except Exception as exc:
         logger.error(
             "ログイン情報を保存できませんでした。次の起動で、もう一度ログインが必要になることがあります "
@@ -160,11 +162,25 @@ def load_cookies(jar: CookieJar, path: Path) -> None:
             f"(壊れているか、ほかの PC やユーザーのものです: {type(exc).__name__})"
         )
         return
+    # the login itself is fine from here on, and saving is going to be tried again on exit
     try:
-        _write(jar, path)
+        encrypted = _encrypt(jar)
     except Exception as exc:
-        # the login itself is fine, and saving is going to be tried again on exit
-        logger.error(f"ログイン情報を暗号化して保存できませんでした ({type(exc).__name__})")
+        # it might never work, for example without a keyring on Linux, so the file can't stay
+        try:
+            _retry(path.unlink)
+            result = "保存してあった分を消しました。次の起動で、もう一度ログインが必要になることがあります"
+        except OSError:
+            result = "暗号化していないものが残っています。アプリを終えてから cookies.jar を消してください"
+        logger.error(f"ログイン情報を暗号化できないため、{result} ({type(exc).__name__})")
+        return
+    try:
+        _write(encrypted, path)
+    except Exception as exc:
+        logger.error(
+            "ログイン情報を暗号化して保存できませんでした。暗号化していない cookies.jar が残っています "
+            f"({type(exc).__name__})"
+        )
 
 
 async def remove_browser_profile(folder: str) -> str | None:

@@ -23,6 +23,9 @@ def prepare() -> None:
         return
     # the settings, the records and the login are nobody else's business
     os.umask(0o077)
+    # Set by the AppImage of another program, like an editor that this one was started from.
+    # 'constants' would look for the files of this application next to that one.
+    os.environ.pop("APPIMAGE", None)
     if hasattr(sys, "_MEIPASS"):
         # PyInstaller makes programs use the libraries bundled with the application. That's already
         # done for this one, but the others, like the browser for the login, need their own ones.

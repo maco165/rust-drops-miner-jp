@@ -7,6 +7,7 @@ import os
 import sys
 import stat
 import plistlib
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -58,11 +59,46 @@ def test_opening_a_folder(monkeypatch, tmp_path, system, command):
     assert started.call_args.args == ([command, str(tmp_path)],)
 
 
-def test_files_of_the_mac_application_survive_an_update(monkeypatch, tmp_path):
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    folder = unix.data_folder()
-    assert folder == tmp_path / "Library" / "Application Support" / "Rust Drops Miner JP"
-    assert folder.is_dir() and not [part for part in folder.parts if part.endswith(".app")]
+def ask_constants(code: str, *names: str, **variables: str) -> list[str]:
+    """These are set while importing, so it takes another process to see them change."""
+    lines = ["import sys", code, "import unix", "unix.prepare()", "import constants"]
+    lines.extend(f"print(constants.{name})" for name in names)
+    return subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", '\n'.join(lines)],
+        env={**os.environ, **variables}, check=True, capture_output=True, encoding="utf8",
+    ).stdout.splitlines()
+
+
+def test_files_of_the_mac_application_survive_an_update(tmp_path):
+    # an update replaces the entire .app folder
+    application = tmp_path / "Applications" / "Rust Drops Miner JP.app" / "Contents"
+    code = (
+        "from pathlib import Path; sys.platform = 'darwin'\n"
+        f"sys._MEIPASS = {str(application / 'Frameworks')!r}\n"
+        f"sys.executable = {str(application / 'MacOS' / 'Rust Drops Miner JP')!r}\n"
+        f"Path.home = lambda: Path({str(tmp_path)!r})"
+    )
+    names = "COOKIES_PATH", "SETTINGS_PATH", "LOGS_PATH", "CACHE_PATH", "LOCK_PATH"
+    folder = tmp_path / "Library" / "Application Support" / "Rust Drops Miner JP"
+    assert {Path(path).parent for path in ask_constants(code, *names)} == {folder}
+    assert folder.is_dir()
+    # these are a part of the application
+    assert ask_constants(code, "LANG_PATH") == [str(application / "Frameworks" / "lang")]
+
+
+@pytest.mark.parametrize("packaged", [False, True])
+def test_started_from_the_appimage_of_another_program(tmp_path, packaged):
+    other = tmp_path / "editor.AppImage"
+    other.touch()
+    main = tmp_path / "miner" / "main.py"
+    code = f"sys.platform = 'linux'; sys.argv = [{str(main)!r}]\nimport os; os.umask = int"
+    if packaged:
+        code += f"\nsys.executable = {str(main)!r}; sys._MEIPASS = {str(main.with_name('_internal'))!r}"
+    cookies, lang = ask_constants(code, "COOKIES_PATH", "LANG_PATH", APPIMAGE=str(other))
+    assert Path(cookies) == main.with_name("cookies.jar")
+    # it isn't next to main.py
+    expected = main.with_name("_internal") if packaged else Path(unix.__file__).parents[1] / "app"
+    assert Path(lang) == expected / "lang"
 
 
 @pytest.mark.parametrize("text, masked", [
@@ -70,6 +106,10 @@ def test_files_of_the_mac_application_survive_an_update(monkeypatch, tmp_path):
     ('File "/Users/taro/app/main.py", line 1', 'File "/Users/***/app/main.py", line 1'),
     ("/mnt/c/Users/taro/app", "/mnt/c/Users/***/app"),
     ("file:///home/taro/app", "file:///home/***/app"),
+    # external drives
+    ("/media/taro/USB/app", "/media/***/USB/app"),
+    ("/run/media/taro/USB/app", "/run/media/***/USB/app"),
+    ("https://example.com/media/taro", "https://example.com/media/taro"),
     ("https://example.com/home/taro", "https://example.com/home/taro"),
 ])
 def test_user_name_in_a_path_is_masked(text, masked):

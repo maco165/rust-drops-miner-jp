@@ -164,18 +164,43 @@ def test_plain_file_is_encrypted_after_loading(path, kind):
     run(check)
 
 
-def test_login_is_kept_when_encrypting_a_plain_file_fails(path, monkeypatch, caplog):
+def test_plain_file_does_not_stay_when_it_can_not_be_encrypted(path, monkeypatch, caplog):
     def fail(*args):
         raise OSError(VALUES["auth-token"])
 
     def check():
         make_jar().save(path)
         break_encryption(monkeypatch, "protect", fail)
-        assert values(load(path)) == VALUES
+        # the login still works until the application ends
+        jar = load(path)
+        assert values(jar) == VALUES
+        assert not list(path.parent.iterdir())
+        save_cookies(jar, path)
+        assert not list(path.parent.iterdir())
 
     run(check)
-    assert len(caplog.records) == 1
+    assert ["消しました" in record.message for record in caplog.records] == [True, False]
     assert VALUES["auth-token"] not in caplog.text
+
+
+@pytest.mark.parametrize("broken", ["replace", "unlink"])
+def test_tells_when_a_plain_file_stays(path, monkeypatch, caplog, broken):
+    def fail(*args, **kwargs):
+        raise PermissionError
+
+    def check():
+        make_jar().save(path)
+        monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
+        if broken == "unlink":
+            break_encryption(monkeypatch, "protect", fail)
+        with monkeypatch.context() as context:
+            context.setattr(Path, broken, fail)
+            assert values(load(path)) == VALUES
+        assert path.exists()
+
+    run(check)
+    record, = caplog.records
+    assert "残っています" in record.message
 
 
 def test_failed_save_keeps_the_previous_file(path, monkeypatch):

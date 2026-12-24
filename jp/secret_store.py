@@ -48,8 +48,6 @@ if sys.platform == "darwin":
             **_ITEM,
             Security.kSecAttrLabel: LABEL,
             Security.kSecValueData: key,
-            # not a part of backups that can be restored on another Mac, and never synchronized
-            Security.kSecAttrAccessible: Security.kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         }, None)
         if status != Security.errSecSuccess:
             raise OSError(f"Keychain error {status}")
