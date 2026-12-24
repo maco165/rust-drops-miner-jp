@@ -1,10 +1,7 @@
 name: Build
 
+# Only starts by hand, because the owner has to approve automatic builds first
 on:
-  push:
-    branches:
-      - "rust-jp"
-  pull_request:
   workflow_dispatch:
 
 permissions:
