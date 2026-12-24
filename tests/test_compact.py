@@ -16,6 +16,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+if sys.platform == "win32":
+    import win32gui
+
 import gui
 import taskbar
 import settings as settings_module
@@ -430,6 +433,16 @@ def test_real_taskbar_object_on_this_desktop(run, monkeypatch):
         manager.tray.change_icon("error")
         manager.taskbar.button_created()
         manager.clear_drop()
+
+    run(check)
+
+
+@windows_only
+def test_window_has_its_own_icon(run):
+    # the taskbar doesn't use the default one, and shows the icon of Python instead
+    async def check(manager: gui.GUIManager) -> None:
+        WM_GETICON, sizes = 0x7F, (0, 1)
+        assert all(win32gui.SendMessage(manager._handle, WM_GETICON, size, 0) for size in sizes)
 
     run(check)
 
