@@ -45,6 +45,7 @@ def root(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(pack, "ARCHIVE_PATH", root / "dist" / "app.zip")
     monkeypatch.setattr(pack, "COLLECT_PATH", root / "build" / "COLLECT-00.toc")
     monkeypatch.setattr(pack, "TOC_PATHS", [pack.COLLECT_PATH])
+    monkeypatch.setattr(pack, "check_system", lambda: None)
     monkeypatch.setattr(sys, "argv", ["pack.py"])
     monkeypatch.setattr(sys, "prefix", str(root / "env"))
     monkeypatch.setattr(sys, "base_prefix", str(base))
@@ -115,6 +116,36 @@ def test_stops_on_a_file_of_unknown_origin(root, path):
     with pytest.raises(SystemExit, match="unknown.dll"):
         pack.main()
     assert not pack.ARCHIVE_PATH.exists()
+
+
+@pytest.mark.parametrize("path, known", [
+    ("/usr/lib/python3.12/json/decoder.py", True),
+    ("/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0", True),
+    ("/usr/lib/x86_64-linux-gnu/libz.so.1", False),
+    ("/usr/local/lib/libmade-up.so", False),
+])
+def test_python_of_ubuntu_shares_its_folder(root, monkeypatch, path, known):
+    asked: set[Path] = set()
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    monkeypatch.setattr(pack.sysconfig, "get_path", {"stdlib": "/usr/lib/python3.12"}.get)
+    monkeypatch.setattr(pack.sysconfig, "get_config_var", {"INSTSONAME": "libpython3.12.so.1.0"}.get)
+    monkeypatch.setattr(pack, "system_packages", lambda paths: (asked.update(paths) or [], set()))
+    write_toc([(Path(path).name, Path(path))])
+    pack.bundled_packages()
+    assert asked == (set() if known else {Path(path)})
+
+
+@pytest.mark.parametrize("system, release, stops", [
+    ("win32", None, False), ("linux", "ubuntu", False), ("linux", "debian", True), ("darwin", None, True)
+])
+def test_stops_on_systems_that_can_not_be_packed(monkeypatch, system, release, stops):
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(pack.platform, "freedesktop_os_release", lambda: {"ID": release})
+    if stops:
+        pytest.raises(SystemExit, pack.check_system)
+    else:
+        pack.check_system()
 
 
 def test_stops_on_a_file_the_build_did_not_make(root):

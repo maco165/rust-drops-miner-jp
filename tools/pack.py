@@ -13,6 +13,7 @@ import time
 import tarfile
 import zipfile
 import platform
+import sysconfig
 import subprocess
 from pathlib import Path
 from importlib import metadata
@@ -82,6 +83,13 @@ class Component(NamedTuple):
     texts: dict[str, bytes]
 
 
+def check_system() -> None:
+    if sys.platform == "darwin":
+        sys.exit("Packing on macOS isn't supported yet - the archive would be missing the .app folder.")
+    elif sys.platform == "linux" and platform.freedesktop_os_release().get("ID") != "ubuntu":
+        sys.exit("Packing on Linux only works on Ubuntu - there'd be no links to the source code.")
+
+
 def bundled_files(node: Any) -> abc.Iterator[Path]:
     if not isinstance(node, (list, tuple)):
         return
@@ -112,6 +120,16 @@ def check_dist() -> None:
         ]))
 
 
+def is_from_python(path: Path) -> bool:
+    if sys.platform != "linux":
+        return path.is_relative_to(sys.base_prefix)
+    # it can be in /usr, just like the libraries of everything else
+    return (
+        path.is_relative_to(sysconfig.get_path("stdlib"))
+        or path.name == sysconfig.get_config_var("INSTSONAME")
+    )
+
+
 def bundled_packages() -> tuple[list[metadata.Distribution], list[Component]]:
     """Returns what comes from PyPI, and what comes from the system."""
     owners = {
@@ -128,7 +146,7 @@ def bundled_packages() -> tuple[list[metadata.Distribution], list[Component]]:
             elif (
                 "site-packages" in path.parts
                 or path.is_relative_to(sys.prefix)  # env is inside of ROOT
-                or not (path.is_relative_to(ROOT) or path.is_relative_to(sys.base_prefix))
+                or not (path.is_relative_to(ROOT) or is_from_python(path))
             ):
                 others.add(path)
     system: list[Component] = []
@@ -143,7 +161,7 @@ def bundled_packages() -> tuple[list[metadata.Distribution], list[Component]]:
 
 
 def system_packages(paths: set[Path]) -> tuple[list[Component], set[Path]]:
-    """Finds out what the libraries of the system belong to. Only for Ubuntu and Debian."""
+    """Finds out what the libraries of the system belong to. Only for Ubuntu."""
     def ask(*command: str) -> str | None:
         result = subprocess.run(command, capture_output=True, encoding="utf8")
         return result.stdout.strip() if result.returncode == 0 else None
@@ -260,6 +278,7 @@ def write_archive(files: dict[str, Path | bytes]) -> None:
 
 
 def main() -> None:
+    check_system()
     # an archive from an earlier run can't be mistaken for the current one, if anything fails
     ARCHIVE_PATH.unlink(missing_ok=True)
     if git("status", "--porcelain"):
@@ -269,10 +288,12 @@ def main() -> None:
     check_dist()
     commit = git("rev-parse", "HEAD")
     python_version = platform.python_version()
+    more = "本文に、OpenSSL・Tcl/Tk・libffi・bzip2 などの分も入っています。" if sys.platform == "win32" else ''
     components = [Component(
         "Python",
         python_version,
-        "PSF License (本文に、OpenSSL・Tcl/Tk・libffi・bzip2 などの分も入っています)",
+        f"PSF License ({more}Python が取り込んだほかのコードの分は "
+        f"https://docs.python.org/{python_version.rpartition('.')[0]}/license.html にあります)",
         f"https://www.python.org/downloads/release/python-{python_version.replace('.', '')}/",
         {"LICENSE.txt": text} if (text := python_license()) else {},
     )]
