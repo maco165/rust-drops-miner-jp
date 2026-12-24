@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 WSMsgType = aiohttp.WSMsgType
 logger = logging.getLogger("TwitchDrops")
 ws_logger = logging.getLogger("TwitchDrops.websocket")
+# a connection that ends sooner than this counts as a failed one
+MIN_UPTIME = 60  # seconds
 
 
 class Websocket:
@@ -123,8 +125,17 @@ class Websocket:
         for delay in backoff:
             try:
                 async with session.ws_connect(ws_url, proxy=proxy) as websocket:
+                    connected_at = time()
                     yield websocket
-                    backoff.reset()
+                    if time() - connected_at >= MIN_UPTIME:
+                        backoff.reset()
+                        continue
+                # NOTE: Without this, being disconnected right after connecting
+                # would end up with connecting again many times per second.
+                ws_logger.info(
+                    f"Websocket[{self._idx}] disconnected too soon (sleep: {round(delay)}s)"
+                )
+                await asyncio.sleep(delay)
             except (
                 asyncio.TimeoutError,
                 aiohttp.ClientResponseError,
