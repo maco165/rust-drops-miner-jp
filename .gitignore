@@ -11,6 +11,8 @@ __pycache__
 *.new
 /env
 /cache
+# the browser in there is logged in to Kick
+/kick
 /*.jar
 log.txt
 /logs

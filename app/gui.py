@@ -47,6 +47,7 @@ from constants import (
     SELF_PATH,
     IS_PACKAGED,
     SCRIPTS_PATH,
+    WORKING_DIR,
     WINDOW_TITLE,
     LOGGING_LEVELS,
     MAX_WEBSOCKETS,
@@ -56,6 +57,7 @@ from constants import (
     PriorityMode,
 )
 if sys.platform == "win32":
+    from kick_tab import KickTab
     from registry import RegistryKey, ValueType, ValueNotFound
 
 
@@ -1302,6 +1304,9 @@ class Notebook:
             kwargs["sticky"] = "nsew"
         self._nb.add(widget, text=name, **kwargs)
 
+    def rename_tab(self, widget: ttk.Widget, name: str):
+        self._nb.tab(widget, text=name)
+
     def current_tab(self) -> int:
         return self._nb.index("current")
 
@@ -2393,6 +2398,16 @@ class GUIManager:
         help_frame = ttk.Frame(root_frame, padding=8)
         self.help = HelpTab(self, help_frame)
         self.tabs.add_tab(help_frame, name=_("gui", "tabs", "help"))
+        # Kick tab
+        self.kick: KickTab | None = None
+        if sys.platform == "win32":
+            kick_frame = ttk.Frame(root_frame, padding=8)
+            self.tabs.add_tab(kick_frame, name="Kick")
+            self.kick = KickTab(
+                kick_frame,
+                Path(WORKING_DIR, "kick"),
+                lambda ready: self.tabs.rename_tab(kick_frame, "Kick ★" if ready else "Kick"),
+            )
         # clamp minimum window size (update geometry first)
         root.update_idletasks()
         root.minsize(width=root.winfo_reqwidth(), height=root.winfo_reqheight())
@@ -2505,6 +2520,8 @@ class GUIManager:
     def start(self):
         if self._poll_task is None:
             self._poll_task = asyncio.create_task(self._poll())
+            if self.kick is not None:
+                self.kick.run()
         # self.progress.start_timer()
 
     def stop(self):
@@ -2554,6 +2571,8 @@ class GUIManager:
         """
         Closes the window. Invalidates the logger.
         """
+        if self.kick is not None:
+            self.kick.close()
         self.tray.stop()
         self.taskbar.close()
         logging.getLogger("TwitchDrops").removeHandler(self._handler)
