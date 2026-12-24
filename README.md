@@ -32,6 +32,7 @@
 ## 元のツールとの違い
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart LR
     O["<b>元のツールのまま 86%</b><br>ログイン、視聴の通信、<br>報酬の受け取り"] --> V(["この版"])
     C["<b>変えた・足した 14%</b><br>Rust だけ、日本語、<br>暗号化、伏せ字の記録、<br>小さく表示"] --> V
@@ -60,6 +61,7 @@ flowchart LR
 使う前に [安全のための説明](docs/safety.md) を読んでください。くわしい手順は **[導入手順](docs/install.md)** にあります。
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart TD
     A(["安全のための説明を読む"]) -->|"簡単に始めたい"| C["<b>exe 版</b> (公開の準備中)<br>zip を展開して、exe を開く"]
     A -->|"今すぐ使いたい"| D["<b>ソース版</b><br>Git と Python を入れる"]
@@ -83,6 +85,7 @@ flowchart TD
 アプリが通信する相手は、Twitch と GitHub だけです。作者にデータを送ることはありません。
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart TD
     T(["Twitch"]) <-->|"パスワードは<br>Twitch にだけ入れる"| W
     T <-->|"配信の情報<br>視聴、受け取り"| A
@@ -115,6 +118,7 @@ flowchart TD
 進められる報酬が無いときは、待ってから調べ直します。
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart TD
     A(["起動してログイン"]) --> B["<b>1. 調べる</b><br>Rust のキャンペーン<br>(約 1 時間ごと)"]
     B --> C["<b>2. 選ぶ</b><br>対象の配信を 1 つ"]
