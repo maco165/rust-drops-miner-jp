@@ -41,18 +41,22 @@
 | 準備 | `setup_env.bat` | `./setup_env.sh` |
 | テスト用の部品 | `env\Scripts\python -m pip install --require-hashes -r requirements\dev.lock.txt` | `env/bin/python -m pip install --require-hashes -r requirements/dev.lock.txt` |
 | テスト | `env\Scripts\python -m pytest tests -q` | `env/bin/python -m pytest tests -q` |
-| 起動 | `run_dev.bat` | `./run_dev.sh` |
+| 起動 (持ち主だけ) | `run_dev.bat` | `./run_dev.sh` |
 | 配るファイルを作る | `tools\pack.bat` | `tools/pack.sh` (Ubuntu だけ) |
 | 元のツールの更新を調べる | `env\Scripts\python tools\upstream_status.py` | `env/bin/python tools/upstream_status.py` |
 
-テストは Twitch と通信しません。起動すると、最初の確認画面で止まります。その先へ進めるのは持ち主です。
+テストは Twitch と通信しません。
+
+起動は持ち主が行います。一度同意したフォルダでは、確認画面が出ずに、保存したログインですぐに Twitch と通信し、視聴を始めるためです。
+AI が起動を確かめるときは、`settings.json` と `cookies.jar` の無い別のフォルダを使い、最初の確認画面から先に進めません。
 
 ## 直し方
 
 - Twitch の変更で動かなくなるたびに、元のツールの直しを取り込みます。ぶつからないように、`app` の変更は小さくし、この版だけの機能は `jp` に置いて数行で呼びます
 - 対象は Rust だけです。`app/twitch.py` で、Twitch のゲームの番号 (263490) を使って絞っています。名前では絞りません。ほかのゲームの Drops は受け取らず、知らせも消しません
 - 優先と除外の設定は、値を固定し、画面には置いていません。コードごと消すと、取り込みのたびにぶつかるためです
-- 画面の配置と色は大きく変えません。文は `app/lang/日本語.json` にあります。ほかの言語のファイルは、元のツールのまま残します
+- 画面の配置と色は大きく変えません。ほかの言語のファイルは、元のツールのまま残します
+- 元のツールの画面の文は `app/lang/日本語.json` にあります。この版で足した文は、`jp` と `app/gui.py` の中に書いてあります
 - 部品を足すときや上げるときは、`tools/lock.py` で固定のファイルを作り直し、ライセンスも確かめます
 - 画面や動きを変えたら、説明書も直します。確かめていないことを「動く」と書きません
 - 直したら、テストを足して全部動かします。1 つのコミットに入れる目的は 1 つです

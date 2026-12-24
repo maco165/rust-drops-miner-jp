@@ -127,6 +127,7 @@ exe だけを作るときは、`tools` フォルダの `build.bat` を使いま�
 ### Linux 版
 
 Ubuntu 24.04 で、`setup_env.sh`、`tools/pack.sh` の順に動かします。`dist` に `tar.gz` ができます。
+Ubuntu に入っている Python を使うときは、先に `sudo apt install libpython3.12` も要ります。
 作った Ubuntu より古い Linux では動きません。OS から入ったライブラリのライセンスとソースの場所は、`dpkg` で調べて入れます。
 PPA から入れた Python は使わないでください。ソースのリンクが開けなくなります。
 
