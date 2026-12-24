@@ -3,3 +3,5 @@
 # the other ones are stored like this already
 run_dev.bat text eol=crlf
 tools/pack.bat text eol=crlf
+# its line endings have to stay like in the original, or every update of it would conflict
+tools/build.spec -text
