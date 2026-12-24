@@ -338,6 +338,26 @@ def test_browser_is_never_left_behind(server, browser):
     assert win32event.WaitForSingleObject(process, 5000) == win32event.WAIT_OBJECT_0
 
 
+def test_quality_folder(tmp_path):
+    browser = Browser(tmp_path / "日本語 kick" / "chrome")
+    assert not browser.has_quality()
+    browser.prepare_quality()
+    manifest = json.loads((browser.quality_folder / "manifest.json").read_text("utf8"))
+    script, = manifest["content_scripts"]
+    # it's only for Kick, and can't do anything else
+    assert script["matches"] == ["https://kick.com/*"] and "permissions" not in manifest
+    assert [(browser.quality_folder / name).is_file() for name in script["js"]] == [True]
+    # Chrome writes it down after the user has added it
+    settings = tmp_path / "日本語 kick" / "chrome" / "Default" / "Secure Preferences"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"extensions": {"settings": {"x": {"path": "C:\\\\other"}}}}), "utf8")
+    assert not browser.has_quality()
+    settings.write_text(json.dumps(
+        {"extensions": {"settings": {"x": {"path": str(browser.quality_folder)}}}}, ensure_ascii=False
+    ), "utf8")
+    assert browser.has_quality()
+
+
 class App:
     """The tab with a browser that only writes down what it's told"""
     def __init__(self, tmp_path, monkeypatch, *, ready=True, campaigns=None):
@@ -349,13 +369,15 @@ class App:
         self.progress: dict[str, Progress] | Exception = {"now": Progress(600)}
         self.stops: set[tuple[str, str]] = set()
         self.agree = self.receiving = self.good_moment = True
-        self.minimized = False
+        self.minimized = self.quality = False
         self.now = 0.0
         self.path = tmp_path / "kick"
         self.browser = SimpleNamespace(
             ready=ready, play=self.play, is_minimized=lambda: self.minimized,
             is_receiving=lambda: self.receiving, sign_in=self.sign_in,
             read_login=lambda: self.answer("login", self.login),
+            quality_folder=tmp_path / "160p", has_quality=lambda: self.quality,
+            prepare_quality=lambda: self.did.append("prepare"), hand_over=self.hand_over,
             delete=lambda: self.did.append("delete"), close=lambda timeout=15: self.did.append("close"),
         )
         monkeypatch.setattr(kick_tab, "Browser", lambda folder: self.browser)
@@ -409,6 +431,15 @@ class App:
     def sign_in(self):
         self.did.append("sign_in")
         self.browser.ready = True
+
+    def hand_over(self, url):
+        self.did.append(f"user: {url}")
+        self.quality = self.agree
+        # the guide is there for as long as the user needs it
+        guide = self.tab._guide
+        guide.update_idletasks()
+        entries = [child for child in guide.winfo_children()[0].winfo_children() if child.winfo_class() == "TEntry"]
+        assert [entry.get() for entry in entries] == ["chrome://extensions", str(self.browser.quality_folder)]
 
     def pass_time(self, seconds, *counted):
         """Kick counts for these campaigns in the meantime."""
@@ -597,6 +628,25 @@ def test_logging_in(tmp_path, monkeypatch):
     app.agree = True
     app.tab.sign_out()
     assert app.did_now() == ["delete"] and app.tab._token is None
+    app.close()
+
+
+def test_smallest_quality(tmp_path, monkeypatch):
+    app = App(tmp_path, monkeypatch)
+    app.pass_time(1)
+    app.did_now()
+    button = app.tab._quality
+    assert button.cget("text") == "160p にする" and str(button.cget("state")) == "normal"
+    # the user has closed it without adding anything
+    app.agree = False
+    app.tab.add_quality()
+    assert app.did_now() == ["prepare", "user: about:blank", "login", "a hidden"]
+    assert "まだ入っていません" in app.message and str(button.cget("state")) == "normal"
+    app.agree = True
+    app.tab.add_quality()
+    assert app.did_now() == ["prepare", "user: about:blank", "login", "a hidden"] and app.tab._guide is None
+    assert button.cget("text") == "160p 設定済み" and str(button.cget("state")) == "disabled"
+    assert app.message.startswith("「a」を窓を隠して")
     app.close()
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import queue
 import logging
 import threading
+import tkinter as tk
 from tkinter import messagebox, ttk
 from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
@@ -59,6 +60,38 @@ def time_left(campaign: Campaign, now: datetime) -> str:
     return f"あと {left.days} 日" if left.days else f"あと {left.seconds // 3600} 時間"
 
 
+class QualityGuide(tk.Toplevel):
+    """Shows how to add the extension. Chrome wants the user to do that."""
+    def __init__(self, master: tk.Misc, folder: Path) -> None:
+        super().__init__(master)
+        self.title("Kick を 160p で見る手順")
+        self.resizable(False, False)
+        frame = ttk.Frame(self, padding=12)
+        frame.grid()
+        for row, (text, copy) in enumerate((
+            ("1. いま開いた Chrome のアドレス欄に、これを貼り付けて Enter を押す", "chrome://extensions"),
+            ("2. 右上の「デベロッパー モード」をオンにする", None),
+            ("3. 「パッケージ化されていない拡張機能を読み込む」を押し、\n"
+             "    「フォルダー」の欄にこれを貼り付けて「フォルダーの選択」を押す", str(folder)),
+            ("4. 「Kick 160p」が出たら、その Chrome を閉じる (自動で再開します)", None),
+        )):
+            ttk.Label(frame, text=text).grid(column=0, row=row * 2, columnspan=2, sticky="w", pady=(6, 0))
+            if copy is not None:
+                entry = ttk.Entry(frame, width=64)
+                entry.insert(0, copy)
+                entry.config(state="readonly")
+                entry.grid(column=0, row=row * 2 + 1, sticky="ew", padx=(16, 4), pady=2)
+                ttk.Button(
+                    frame, text="コピー", command=lambda copy=copy: self._copy(copy)
+                ).grid(column=1, row=row * 2 + 1)
+        # Chrome opens at the same time, and would cover it
+        self.attributes("-topmost", True)
+
+    def _copy(self, text: str) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(text)
+
+
 class KickTab:
     def __init__(
         self, master: ttk.Frame, folder: Path, show_ready: abc.Callable[[bool], None]
@@ -78,7 +111,10 @@ class KickTab:
         self._unsure = 0.0
         # what Kick knows the user by - it's never saved or logged
         self._token: str | None = None
+        # set while the user has the browser
         self._signing_in = False
+        self._has_quality = self._browser.has_quality()
+        self._guide: QualityGuide | None = None
         # set for as long as the time comes from Kick
         self._known_at: datetime | None = None
         # campaigns that Kick says are watched to the end
@@ -118,6 +154,8 @@ class KickTab:
         self._sign_in.grid(column=3, row=0)
         self._sign_out = ttk.Button(top, text="ログインを消す", command=self.sign_out)
         self._sign_out.grid(column=4, row=0)
+        self._quality = ttk.Button(top, command=self.add_quality)
+        self._quality.grid(column=5, row=0, padx=(4, 0))
 
         left = ttk.LabelFrame(master, text="Kick の報酬", padding=(4, 0, 4, 4))
         left.grid(column=0, row=1, sticky="nsew", padx=2)
@@ -256,11 +294,35 @@ class KickTab:
         if self._on_browser(result):
             self.start()
 
+    def add_quality(self) -> None:
+        self.stop(close=False)
+        self._signing_in = True
+        try:
+            self._browser.prepare_quality()
+        except OSError as exc:
+            self._on_quality(exc)
+            return
+        self._guide = QualityGuide(self._root, self._browser.quality_folder)
+        self._message.config(text="開いた窓の手順で、専用の Chrome に「Kick 160p」を入れてください。")
+        self._fetch(lambda: self._browser.hand_over("about:blank"), self._on_quality)
+        self._refresh()
+
+    def _on_quality(self, result: Exception | None) -> None:
+        self._signing_in = False
+        if self._guide is not None:
+            self._guide.destroy()
+            self._guide = None
+        self._has_quality = self._browser.has_quality()
+        if self._on_browser(result):
+            self._notice = '' if self._has_quality else "「Kick 160p」は、まだ入っていません。"
+            self.start()
+
     def sign_out(self) -> None:
         if messagebox.askokcancel(
             TITLE, "専用の Chrome と、その中の Kick のログインを消します。", parent=self._root
         ):
             self._token = self._known_at = None
+            self._has_quality = False
             self._fetch(self._browser.delete, self._on_browser)
 
     def _on_browser(self, result: Exception | None) -> bool:
@@ -615,8 +677,8 @@ class KickTab:
             self._count()
             self._unsure = 0
 
-    def stop(self) -> None:
-        if not self._preparing:
+    def stop(self, *, close: bool = True) -> None:
+        if close and not self._preparing:
             # it closes by itself after the login was checked
             self._fetch(self._browser.close, self._on_browser)
         self._preparing = False
@@ -713,6 +775,13 @@ class KickTab:
         )
         self._sign_out.config(state="normal" if idle and self._browser.ready else "disabled")
         self._way_box.config(state="readonly" if idle else "disabled")
+        self._quality.config(
+            text="160p 設定済み" if self._has_quality else "160p にする",
+            state=(
+                "disabled" if self._has_quality or self._signing_in or self._preparing
+                or not self._browser.ready else "normal"
+            ),
+        )
         self._start.config(state=(
             "normal" if idle and self._browser.ready and self._find_active() else "disabled"
         ))

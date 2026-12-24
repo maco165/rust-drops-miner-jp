@@ -7,10 +7,14 @@ here controls a page of Kick. The login is read to ask Kick for the progress, wh
 The window of a stream can be hidden or minimized. The page knows that nobody can see it then. It stops some of
 the streams, and lets others go on. Nothing in here gets around that, it only finds out which kind it is. In a
 small window in the corner, all of them go on.
+
+The page also decides about the quality. A tiny extension can tell it to take the smallest one. Chrome only keeps
+those that the user has added by hand, so that's up to them.
 """
 from __future__ import annotations
 
 import os
+import json
 import time
 import winreg
 import shutil
@@ -43,8 +47,23 @@ START_TIME = 15  # seconds
 SETTLE_TIME = 10  # seconds
 WINDOW_TIME = 15  # seconds
 CLOSE_TIME = 15  # seconds
-# even the lowest quality needs about twice as much
+# even the lowest quality needs several times as much
 MINIMUM = 15_000  # bytes per second
+QUALITY_FILES = {
+    "manifest.json": json.dumps({
+        "manifest_version": 3,
+        "name": "Kick 160p",
+        "version": "1.0",
+        "description": "Kick の配信を、通信量の少ない 160p で再生します。",
+        "content_scripts": [
+            {"matches": ["https://kick.com/*"], "js": ["quality.js"], "run_at": "document_start"}
+        ],
+    }, ensure_ascii=False, indent=2),
+    "quality.js": """\
+// the player of Kick looks this up when it starts, and forgets it together with the window
+sessionStorage.setItem("stream_quality", "160");
+""",
+}
 
 
 class BrowserError(Exception):
@@ -69,6 +88,8 @@ class Browser:
 
     def __init__(self, folder: Path) -> None:
         self._folder = folder
+        # Chrome loads the extension from here every time, so it has to stay
+        self.quality_folder = folder.with_name("160p")
         self._lock = threading.Lock()
         # goes up with everything that's opened or closed
         self._number = 0
@@ -136,11 +157,27 @@ class Browser:
                 time.sleep(0.1)
             return self._number
 
-    def sign_in(self) -> None:
+    def hand_over(self, url: str) -> None:
         """Waits for the user to close it."""
-        number = self._open(HOME_URL, win32con.SW_SHOWNORMAL)
+        number = self._open(url, win32con.SW_SHOWNORMAL)
         while number == self._number and self._find_process() is not None:
             time.sleep(0.5)
+
+    def sign_in(self) -> None:
+        self.hand_over(HOME_URL)
+
+    def prepare_quality(self) -> None:
+        self.quality_folder.mkdir(parents=True, exist_ok=True)
+        for name, text in QUALITY_FILES.items():
+            self.quality_folder.joinpath(name).write_text(text, "utf8", newline="\n")
+
+    def has_quality(self) -> bool:
+        """Chrome writes down in here where its extensions are."""
+        try:
+            text = self._folder.joinpath("Default", "Secure Preferences").read_text("utf8")
+        except (OSError, ValueError):
+            return False
+        return json.dumps(str(self.quality_folder), ensure_ascii=False) in text
 
     def read_login(self) -> str | None:
         """
