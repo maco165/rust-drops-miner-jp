@@ -131,13 +131,27 @@ class CompactView:
         root.maxsize(*size)
         root.geometry("{}x{}".format(*size))
 
+    def _is_zoomed(self) -> bool:
+        # NOTE: on Linux, this is an attribute instead of a state
+        if self._root.tk.call("tk", "windowingsystem") == "x11":
+            return bool(self._root.attributes("-zoomed"))
+        return self._root.state() == "zoomed"
+
+    def _set_zoomed(self, zoomed: bool) -> None:
+        if self._root.tk.call("tk", "windowingsystem") == "x11":
+            # the window manager refuses it, unless it has the new size limits already
+            self._root.update_idletasks()
+            self._root.attributes("-zoomed", zoomed)
+        else:
+            self._root.state("zoomed" if zoomed else "normal")
+
     def show(self) -> None:
         if self.shown:
             return
         root = self._root
-        self._zoomed = root.state() == "zoomed"
+        self._zoomed = self._is_zoomed()
         if self._zoomed:
-            root.state("normal")
+            self._set_zoomed(False)
         root.update_idletasks()
         self._minsize = root.minsize()
         self._maxsize = root.maxsize()
@@ -176,8 +190,8 @@ class CompactView:
         if self._status_timer is not None:
             root.after_cancel(self._status_timer)
             self._status_timer = None
-        if root.state() == "zoomed":
-            root.state("normal")
+        if self._is_zoomed():
+            self._set_zoomed(False)
         root.attributes("-topmost", False)
         self._frame.grid_remove()
         self._full_frame.grid()
@@ -188,4 +202,4 @@ class CompactView:
         if self._on_screen(position):
             root.geometry(position)
         if self._zoomed:
-            root.state("zoomed")
+            self._set_zoomed(True)

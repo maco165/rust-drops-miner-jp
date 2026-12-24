@@ -2,17 +2,18 @@
 from __future__ import annotations
 
 import sys
-import platform
 import fnmatch
 from pathlib import Path
 from collections import abc
 from traceback import format_exc
-from typing import Any, TypeAlias, TYPE_CHECKING
+from typing import TypeAlias, TYPE_CHECKING
 
 SELF_PATH = str(Path(".").resolve())
 if SELF_PATH not in sys.path:
     sys.path.insert(0, SELF_PATH)
 
+from unix import APP_ID
+from version import JP_VERSION
 from constants import WORKING_DIR, DEFAULT_LANG
 
 if TYPE_CHECKING:
@@ -55,45 +56,13 @@ for source_path, dest_path, required in to_add:
     elif required:
         raise FileNotFoundError(str(source_path))
 
-hooksconfig: dict[str, Any] = {}
-binaries: list[tuple[Path, str]] = []
 hiddenimports: list[str] = [
     "PIL._tkinter_finder",
 ]
 
-if sys.platform == "linux":
-    # Needed files for better system tray support on Linux via pystray (AppIndicator backend).
-    arch: str = platform.machine()
-    candidate_library_paths: list[Path] = [
-        Path(f"/usr/lib/{arch}-linux-gnu"),  # Debian/Ubuntu multiarch
-        Path("/usr/lib64"),  # Fedora/RHEL
-        Path("/usr/lib"),  # Arch and other single-dir distros
-    ]
-    for libraries_path in candidate_library_paths:
-        if (libraries_path / "libayatana-appindicator3.so.1").exists():
-            break
-    datas.append(
-        (libraries_path / "girepository-1.0/AyatanaAppIndicator3-0.1.typelib", "gi_typelibs")
-    )
-    binaries.append((libraries_path / "libayatana-appindicator3.so.1", "."))
-
-    hiddenimports.extend([
-        "gi.repository.Gtk",
-        "gi.repository.GObject",
-    ])
-    hooksconfig = {
-        "gi": {
-            "icons": [],
-            "themes": [],
-            "languages": ["en_US"]
-        }
-    }
-
 a = Analysis(
     ["main.py"],
     datas=datas,
-    binaries=binaries,
-    hooksconfig=hooksconfig,
     hiddenimports=hiddenimports,
 )
 
@@ -101,7 +70,6 @@ a = Analysis(
 excluded_binaries = [
     "libicudata.so.*",
     "libicuuc.so.*",
-    "librsvg-*.so.*"
 ]
 a.binaries = [
     b for b in a.binaries
@@ -148,5 +116,6 @@ if sys.platform == "darwin":
         source,
         name=f'{app_name}.app',
         icon="icons/pickaxe.ico",
-        bundle_identifier='com.twitchdrops.miner',
+        bundle_identifier=APP_ID,
+        version=JP_VERSION,
     )

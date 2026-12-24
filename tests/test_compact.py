@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import ctypes
 import asyncio
 import subprocess
@@ -175,14 +176,22 @@ def test_switching_there_and_back(run, resized, dark_mode):
 
 
 def test_maximized_window_comes_back_maximized(run):
+    def wait_until_zoomed(manager: gui.GUIManager) -> None:
+        # on Linux, the window manager does it whenever it gets to it
+        end = time.monotonic() + 3
+        while not manager.compact._is_zoomed() and time.monotonic() < end:
+            manager._root.update()
+            time.sleep(0.01)
+        assert manager.compact._is_zoomed()
+
     async def check(manager: gui.GUIManager) -> None:
-        manager._root.state("zoomed")
-        manager._root.update()
+        manager._root.deiconify()
+        manager.compact._set_zoomed(True)
+        wait_until_zoomed(manager)
         manager.compact.show()
         assert_compact(manager)
         manager.compact.hide()
-        manager._root.update()
-        assert manager._root.state() == "zoomed"
+        wait_until_zoomed(manager)
 
     run(check)
 
@@ -198,7 +207,9 @@ def test_window_stays_reachable_without_its_monitor(run):
         manager.compact._geometry = (size, "+90000+90000")
         manager.compact.hide()
         root.update()
-        assert (root.winfo_x(), root.winfo_y()) == (120, 80)
+        # on Linux, this includes the frame that the window manager adds
+        margin = 0 if sys.platform == "win32" else 50
+        assert 120 <= root.winfo_x() <= 120 + margin and 80 <= root.winfo_y() <= 80 + margin
 
     run(check)
 
@@ -274,7 +285,7 @@ def test_attention_needs_the_full_window(run):
     run(check, compact=True)
 
 
-@pytest.mark.skipif(sys.platform == "darwin", reason="there's no tray on macOS")
+@windows_only
 def test_tray(run, monkeypatch):
     icon = MagicMock()
     monkeypatch.setattr(gui.pystray, "Icon", icon)

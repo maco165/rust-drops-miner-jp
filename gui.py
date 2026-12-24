@@ -20,12 +20,12 @@ from datetime import datetime, timedelta, timezone
 from tkinter import Tk, ttk, StringVar, DoubleVar, IntVar
 from typing import Any, Union, Tuple, TypedDict, NoReturn, Generic, TYPE_CHECKING
 
-import pystray
 from yarl import URL
 from PIL.ImageTk import PhotoImage
 from PIL import Image as Image_module
 
 if sys.platform == "win32":
+    import pystray
     import win32api
     import win32con
     import win32gui
@@ -34,6 +34,7 @@ if sys.platform == "darwin":
     import AppKit
 
 import logs
+from unix import APP_ID
 from translate import _
 from cache import ImageCache
 from version import __version__
@@ -66,6 +67,9 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger("TwitchDrops")
+# NOTE: the original application has it on Linux too. Many desktops there don't show the icon,
+# and there'd be no way to get back a window that's hidden behind it.
+HAS_TRAY: bool = sys.platform == "win32"
 TK_PADDING = Union[int, Tuple[int, int], Tuple[int, int, int], Tuple[int, int, int, int]]
 DIGITS = ceil(log10(WS_TOPICS_LIMIT))
 
@@ -1155,8 +1159,7 @@ class TrayIcon:
         self._icon_state: str = "pickaxe"
         self._button = ttk.Button(master, command=self.minimize, text=_("gui", "tray", "minimize"))
 
-        # Hides Tray button for macOS
-        if sys.platform != "darwin":
+        if HAS_TRAY:
             self._button.grid(column=1, row=0, sticky="ne")
 
     def __del__(self) -> None:
@@ -1230,7 +1233,7 @@ class TrayIcon:
         self._manager.close()
 
     def minimize(self):
-        if sys.platform == "darwin":
+        if not HAS_TRAY:
             return
         if self.icon is None:
             self._start()
@@ -1714,7 +1717,7 @@ class SettingsPanel:
             checkboxes_frame, variable=self._vars["autostart"], command=self.update_autostart
         ).grid(column=1, row=irow, sticky="w")
         self._vars["autostart"].set(self._query_autostart())
-        if sys.platform != "darwin":
+        if HAS_TRAY:
             ttk.Label(
                 checkboxes_frame, text=_("gui", "settings", "general", "tray")
             ).grid(column=0, row=(irow := irow + 1), sticky="e")
@@ -1747,6 +1750,8 @@ class SettingsPanel:
             ("taskbar_progress", "タスクバーに進み具合："),
             ("check_updates", "新しい版を確認："),
         ):
+            if name == "taskbar_progress" and sys.platform != "win32":
+                continue
             variable = IntVar(master, int(getattr(self._settings, name)))
             ttk.Label(
                 checkboxes_frame, text=text
@@ -1947,8 +1952,9 @@ class SettingsPanel:
             flags.append("--tray")
         if not IS_PACKAGED:
             # non-packaged autostart has to be done through the venv path pythonw
+            python = SCRIPTS_PATH / ("pythonw" if sys.platform == "win32" else "python")
             # NOTE: '-E' is there for the same reason as in run_dev.bat
-            return f"\"{SCRIPTS_PATH / 'pythonw'!s}\" -E {self._get_self_path()} {' '.join(flags)}"
+            return f"\"{python!s}\" -E {self._get_self_path()} {' '.join(flags)}"
         return f"{self._get_self_path()} {' '.join(flags)}"
 
     def _get_linux_autostart_filepath(self) -> Path:
@@ -1960,9 +1966,7 @@ class SettingsPanel:
         return autostart_folder / f"{self.AUTOSTART_NAME}.desktop"
 
     def _get_mac_autostart_filepath(self) -> Path:
-        return Path(
-            Path.home(), f"Library/LaunchAgents/com.devilxd.{self.AUTOSTART_NAME.lower()}.plist"
-        )
+        return Path(Path.home(), f"Library/LaunchAgents/{APP_ID}.plist")
 
     def _query_autostart(self) -> bool:
         if sys.platform == "win32":
@@ -2016,6 +2020,7 @@ class SettingsPanel:
                     Exec=sh -c '{self._get_autostart_path()}'
                     """
                 )
+                autostart_file.parent.mkdir(parents=True, exist_ok=True)
                 with autostart_file.open('w', encoding="utf8") as file:
                     file.write(file_contents)
             else:
@@ -2026,7 +2031,7 @@ class SettingsPanel:
             if enabled:
                 command_parts = shlex.split(self._get_autostart_path())
                 plist_data = {
-                    "Label": f"com.devilxd.{self.AUTOSTART_NAME.lower()}",
+                    "Label": APP_ID,
                     "ProgramArguments": command_parts,
                     "RunAtLoad": True,
                 }
@@ -2426,7 +2431,7 @@ class GUIManager:
         if self._twitch.settings.compact:
             self.compact.show()
         # stay hidden in tray if needed, otherwise show the window when everything's ready
-        if self._twitch.settings.tray and sys.platform != "darwin":
+        if self._twitch.settings.tray and HAS_TRAY:
             # NOTE: this starts the tray icon thread
             self._root.after_idle(self.tray.minimize)
         else:
