@@ -35,25 +35,16 @@ import kick_tab
 import kick_drops
 import kick_browser
 from kick_browser import Browser, BrowserError
-from kick_drops import (
-    Campaign, Chooser, Progress, Reward, State, WatchTimer, parse_page, parse_streams
-)
+from kick_drops import Campaign, Chooser, Progress, Reward, State, Stopwatch, Wanted, parse_streams
 
-BOX = """
-<a class="drop-box"><div class="drop-box-footer"><span class="drop-type">{name}</span>
-    <div class="drop-time">
-        <i class="mdi mdi-clock"></i>
-        <span>{time}</span>
-    </div></div></a>
-"""
-PAGE = """
-<h2 class="event-title">Made &amp; Up 2026</h2>
-<span class="date" data-date-id="abc123-1797534000">December 17</span> -
-<span class="date" data-date-id="abc456-1799348400">January 7</span>
-""" + BOX.format(name="Tom&#x27;s Box", time="1 Hour") + BOX.format(name="Late Door", time="3 Hours") + (
-    BOX.format(name="Early Hat", time="30 Minutes")
-)
 REWARDS = (Reward("Early Hat", 1800), Reward("Tom's Box", 3600), Reward("Late Door", 10800))
+
+
+def campaign(id_: str = "now", *, hours: float = 49, rewards=REWARDS, channels=()) -> Campaign:
+    now = datetime.now(timezone.utc)
+    return Campaign(
+        id_, f"Campaign {id_}", now - timedelta(days=1), now + timedelta(hours=hours), rewards, frozenset(channels)
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -72,41 +63,57 @@ def patient_tk(monkeypatch) -> None:
     monkeypatch.setattr(tk, "Tk", create)
 
 
-def test_page():
-    campaign = parse_page(PAGE)
-    assert campaign is not None and campaign.name == "Made & Up 2026"
-    assert campaign.rewards == REWARDS
-    assert campaign.ends_at == datetime(2027, 1, 7, 19, tzinfo=timezone.utc)
-    assert campaign.is_active(campaign.starts_at) and not campaign.is_active(campaign.ends_at)
+def test_campaigns():
+    def item(id_, *, category=13, status="active", ends_at="2027-01-07T19:00:00Z", channels=(), rewards=((60, "Box"),)):
+        return {
+            "id": id_, "name": f" {id_} ", "category": {"id": category}, "status": status,
+            "starts_at": "2026-12-17T19:00:00.047782Z", "ends_at": ends_at,
+            "channels": [{"slug": slug, "user": {"username": slug.upper()}} for slug in channels],
+            "rewards": [{"name": name, "required_units": units} for units, name in rewards],
+        }
+
+    found = kick_drops.parse_campaigns(json.dumps({"data": [
+        item("other game", category=5), item("over", status="expired"), item("empty", rewards=()),
+        item("everyone", rewards=((180, "Late"), (60, "Early "))),
+        item("later", channels=["B", "c-1"], ends_at="2027-02-01T00:00:00Z"), item("certain", channels=["A"]),
+    ]}))
+    # those with certain streamers come first
+    assert [one.id for one in found] == ["certain", "later", "everyone"]
+    everyone = found[-1]
+    assert everyone.name == "everyone" and everyone.rewards == (Reward("Early", 3600), Reward("Late", 10800))
+    assert everyone.seconds == 10800 and everyone.ends_at == datetime(2027, 1, 7, 19, tzinfo=timezone.utc)
+    assert everyone.is_active(everyone.starts_at) and not everyone.is_active(everyone.ends_at)
+    assert everyone.counts("anybody") and found[1].counts("b") and not found[1].counts("a")
+    for nothing in ([], None):
+        assert kick_drops.parse_campaigns(json.dumps({"data": nothing})) == []
 
 
-@pytest.mark.parametrize("page", [
-    "", "<html>something else</html>", PAGE.replace("event-title", "x"), PAGE.replace("data-date-id", "x"),
-    PAGE.replace("drop-type", "x"),
-])
-def test_unknown_page(page):
-    assert parse_page(page) is None
+def test_progress():
+    text = json.dumps({"data": [
+        {"id": "a", "progress_units": 75, "rewards": [
+            {"required_units": 60, "claimed": True}, {"required_units": 120, "claimed": False}
+        ]},
+        {"id": "b", "progress_units": None, "rewards": None},
+    ]})
+    assert kick_drops.parse_progress(text) == {"a": Progress(75 * 60, frozenset({3600})), "b": Progress()}
+    assert kick_drops.parse_progress(json.dumps({"data": None})) == {}
 
 
-def test_timer_counts_only_watching():
+def test_stopwatch():
     now = [100.0]
-    timer = WatchTimer(5, clock=lambda: now[0])
+    watch = Stopwatch(lambda: now[0])
     now[0] += 8
-    timer.tick()
-    assert timer.seconds == 5 and not timer.running
-    timer.start()
+    assert watch.take() == 0 and not watch.running
+    watch.start()
     now[0] += 8
-    timer.tick()
-    assert timer.seconds == 13
+    assert watch.take() == 8 and watch.running
     # the window was busy with something, but the stream went on
     now[0] += 120
-    timer.tick()
-    assert timer.seconds == 133
-    now[0] += 1
-    timer.stop()
+    watch.start()
+    assert watch.take() == 120
+    watch.stop()
     now[0] += 8
-    timer.tick()
-    assert timer.seconds == 134
+    assert watch.take() == 0
 
 
 def test_clock_goes_on_while_awake():
@@ -140,48 +147,47 @@ def test_streams():
     assert not kick_drops._is_young(None) and not kick_drops._is_young("yesterday")
 
 
-def test_chooser_stays_with_a_live_stream():
+@pytest.mark.parametrize("text, name", [
+    ("Danikongi", "danikongi"), ("https://kick.com/Enardo", "enardo"), (" www.kick.com/a-b_c/ ", "a-b_c"),
+    ("@x", "x"), ("https://kick.com/x?y=1", "x"), ("https://example.com/x", None), ("a b", None), ("", None),
+    ("../x", None), ("https://kick.com/a/b", None),
+])
+def test_channel(text, name):
+    assert kick_drops.parse_channel(text) == name
+
+
+def test_chooser():
+    everyone, certain = campaign("everyone"), campaign("certain", channels=["c", "d"])
     chooser = Chooser()
-    assert chooser.update([]) is None and chooser.current is None
-    assert chooser.update(["a", "b", "c"]) == "a"
+    assert chooser.update([], [everyone]) is None and chooser.current is None
+    assert chooser.update(["a", "b"], [everyone]) == "a"
     # it isn't the most popular one anymore
-    assert chooser.update(["b", "a"]) is None and chooser.current == "a"
-    assert chooser.update(["b", "c"]) == "b"
+    assert chooser.update(["b", "a"], [everyone]) is None and chooser.current == "a"
+    # one of those that aren't always live
+    assert chooser.update(["b", "a", "d"], [certain, everyone]) == "d"
+    assert chooser.update(["b", "c", "d"], [certain, everyone]) is None
+    # the user comes first, in the order of the list, but without going back and forth
+    assert chooser.update(["b", "c", "d"], [certain, everyone], ["x", "b", "c"]) == "b"
+    assert chooser.update(["x", "b", "c", "d"], [certain, everyone], ["x", "b", "c"]) is None
+    assert chooser.update(["x", "b", "c", "d"], [certain, everyone], ["x", "c"]) == "x"
     chooser.skip()
-    assert chooser.update(["b", "c"]) == "c"
-    # skipped ones don't come back
-    assert chooser.update(["b"]) is None and chooser.current is None
-
-
-def campaign(name: str = "Now") -> Campaign:
-    now = datetime.now(timezone.utc)
-    return Campaign(name, now - timedelta(days=1), now + timedelta(days=2, hours=1), REWARDS)
+    assert chooser.update(["x", "b", "d"], [certain, everyone], ["x"]) == "d"
+    assert chooser.update(["x", "b"], [certain, everyone], ["x"]) == "b"
+    # nothing is left to watch
+    assert chooser.update(["x", "b"], []) is None and chooser.current is None
 
 
 def test_state(tmp_path):
-    path, current = tmp_path / "state.json", campaign()
-    State(current.id, 12.34, {"Early Hat"}).save(path)
-    assert State.load(path, current) == State(current.id, 12.3, {"Early Hat"})
-    # the time starts over with a new campaign, and a broken file isn't a problem
-    assert State.load(path, campaign("Next")).seconds == 0
-    path.write_text("{", encoding="utf8")
-    assert State.load(path, current) == State(current.id)
+    path = tmp_path / "state.json"
+    state = State({"a": 12.34}, {"a": {1800}}, "corner", [Wanted("x", 60, 7.07), Wanted("y")])
+    state.save(path)
+    assert State.load(path) == State({"a": 12.3}, {"a": {1800}}, "corner", [Wanted("x", 60, 7.1), Wanted("y")])
+    assert Wanted("x", 1, 60).finished and not Wanted("x", 1, 59).finished and not Wanted("x", 0, 9999).finished
+    # broken ones, and the one of the first version
+    for broken in ("{", "[]", '{"seconds": 5}', '{"campaign_id": "x", "seconds": 5.0, "claimed": ["Hat"], "way": "hidden"}'):
+        path.write_text(broken, encoding="utf8")
+        assert State.load(path) == State()
     assert list(tmp_path.iterdir()) == [path]
-
-
-def test_progress():
-    def item(id_, category=13, status="active", **more):
-        return {"id": id_, "category": {"id": category}, "status": status, **more}
-
-    campaigns = json.dumps({"data": [item("other", 5), item("old", status="expired"), item("now")]})
-    rewards = [{"required_units": 60, "claimed": True}, {"required_units": 120, "claimed": False}]
-    progress = json.dumps({"data": [
-        item("old", status="claimed", progress_units=360, rewards=[{"required_units": 60, "claimed": True}]),
-        item("now", status="in progress", progress_units=75, rewards=rewards),
-    ]})
-    assert kick_drops.parse_progress(campaigns, progress) == Progress(75 * 60, frozenset({3600}))
-    for nothing in ({"data": []}, {"data": None}, {"data": [item("old", progress_units=9)]}):
-        assert kick_drops.parse_progress(campaigns, json.dumps(nothing)) == Progress()
 
 
 @pytest.fixture
@@ -222,12 +228,13 @@ def server():
 
 
 def test_login_goes_only_where_it_belongs(server, monkeypatch):
-    monkeypatch.setattr(kick_drops, "CAMPAIGNS_URL", f"{server.url}/campaigns")
     monkeypatch.setattr(kick_drops, "PROGRESS_URL", f"{server.url}/progress")
-    monkeypatch.setattr(kick_drops, "parse_progress", lambda *texts: texts)
-    assert kick_drops.fetch_progress("made-up") == ("{}", "{}")
+    monkeypatch.setattr(kick_drops, "CAMPAIGNS_URL", f"{server.url}/campaigns")
+    monkeypatch.setattr(kick_drops, "parse_progress", lambda text: text)
+    monkeypatch.setattr(kick_drops, "parse_campaigns", lambda text: text)
+    assert kick_drops.fetch_progress("made-up") == kick_drops.fetch_campaigns() == "{}"
     assert [(path, headers.get("Authorization")) for path, headers in server.asked] == [
-        ("/campaigns", None), ("/progress", "Bearer made-up")
+        ("/progress", "Bearer made-up"), ("/campaigns", None)
     ]
     # it always says what it is
     assert {headers["User-Agent"] for _, headers in server.asked} == {"rust-kick-drops/1.0"}
@@ -333,18 +340,18 @@ def test_browser_is_never_left_behind(server, browser):
 
 class App:
     """The tab with a browser that only writes down what it's told"""
-    def __init__(self, tmp_path, monkeypatch, *, ready=True):
+    def __init__(self, tmp_path, monkeypatch, *, ready=True, campaigns=None):
         self.did: list[str] = []
         self.marks: list[bool] = []
         self.live: list[str] = ["a", "b"]
         self.login: str | Exception | None = "made-up secret"
-        self.progress: Progress | Exception = Progress(600)
+        self.campaigns: list[Campaign] | Exception = [campaign()] if campaigns is None else campaigns
+        self.progress: dict[str, Progress] | Exception = {"now": Progress(600)}
         self.stops: set[tuple[str, str]] = set()
         self.agree = self.receiving = self.good_moment = True
         self.minimized = False
         self.now = 0.0
         self.path = tmp_path / "kick"
-        self.campaign = campaign()
         self.browser = SimpleNamespace(
             ready=ready, play=self.play, is_minimized=lambda: self.minimized,
             is_receiving=lambda: self.receiving, sign_in=self.sign_in,
@@ -354,7 +361,7 @@ class App:
         monkeypatch.setattr(kick_tab, "Browser", lambda folder: self.browser)
         monkeypatch.setattr(kick_tab, "webopen", lambda url: self.did.append(url))
         monkeypatch.setattr(kick_tab.messagebox, "askokcancel", lambda *args, **kwargs: self.agree)
-        monkeypatch.setattr(kick_drops, "fetch_campaign", lambda: self.answer("page", self.campaign))
+        monkeypatch.setattr(kick_drops, "fetch_campaigns", lambda: self.answer("campaigns", self.campaigns))
         monkeypatch.setattr(kick_drops, "fetch_streams", lambda: self.live)
         monkeypatch.setattr(kick_drops, "is_good_moment", lambda: self.good_moment)
         monkeypatch.setattr(kick_drops, "fetch_progress", self.fetch_progress)
@@ -365,9 +372,11 @@ class App:
         frame = ttk.Frame(self.root)
         frame.grid()
         self.tab = kick_tab.KickTab(frame, self.path, self.marks.append)
+        self.tab._watch = Stopwatch(lambda: self.now)
         self.tab._fetch = self.fetch
 
     def close(self):
+        self.tab._running = True
         self.tab.close()
         self.root.destroy()
 
@@ -377,9 +386,6 @@ class App:
         except Exception as exc:
             result = exc
         callback(result)
-        self.tab._timer._clock = lambda: self.now
-        if self.tab._timer.running:
-            self.tab._timer._last = self.now
 
     def answer(self, name, result):
         self.did.append(name)
@@ -404,16 +410,27 @@ class App:
         self.did.append("sign_in")
         self.browser.ready = True
 
-    def pass_time(self, seconds, *, counted=False):
+    def pass_time(self, seconds, *counted):
+        """Kick counts for these campaigns in the meantime."""
         for _ in range(seconds):
             self.now += 1
-            if counted and isinstance(self.progress, Progress):
-                self.progress = Progress(self.progress.seconds + 1, self.progress.claimed)
+            for id_ in counted:
+                before = self.progress.get(id_, Progress())
+                self.progress[id_] = Progress(before.seconds + 1, before.claimed)
             self.tab.tick()
 
     def did_now(self):
         result, self.did = self.did, []
         return result
+
+    def seconds(self, id_="now"):
+        return self.tab._state.seconds[id_]
+
+    def add(self, name, minutes=0):
+        self.tab._wanted_name.insert(0, name)
+        self.tab._wanted_minutes.delete(0, "end")
+        self.tab._wanted_minutes.insert(0, minutes)
+        self.tab.add_wanted()
 
     @property
     def message(self):
@@ -421,7 +438,8 @@ class App:
 
     @property
     def states(self):
-        return [self.tab._table.set(reward.name, "state") for reward in REWARDS]
+        table = self.tab._table
+        return [table.set(row, "state") for parent in table.get_children() for row in table.get_children(parent)]
 
     @property
     def buttons(self):
@@ -434,29 +452,29 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     app = App(tmp_path, monkeypatch)
     app.pass_time(1)
     # what Kick knows comes first
-    assert app.did_now() == ["page", "login", "a hidden"] and app.tab._timer.seconds == 600
+    assert app.did_now() == ["campaigns", "login", "a hidden"] and app.seconds() == 600
     assert app.states == ["あと 0:20", "あと 0:50", "あと 2:50"] and "窓を隠して" in app.message
     assert app.tab._sign_in.cget("text") == "ログイン済み" and app.buttons == ["disabled", "disabled", "normal"]
-    app.pass_time(1200, counted=True)
+    app.pass_time(1200, "now")
     assert app.states[0] == "受け取れます" and app.marks[-1] and not app.did_now()
-    app.pass_time(kick_tab.PAGE_DELAY + 5, counted=True)
+    app.pass_time(kick_tab.PAGE_DELAY + 5, "now")
     assert app.did_now() == [kick_drops.CLAIM_URL] and "「受け取る」を押して" in app.message
     # the user has pressed it, and doesn't have to tell
-    app.progress = Progress(app.progress.seconds, frozenset({1800}))
-    app.pass_time(kick_tab.CHECK_INTERVAL, counted=True)
+    app.progress["now"] = Progress(app.progress["now"].seconds, frozenset({1800}))
+    app.pass_time(kick_tab.CHECK_INTERVAL, "now")
     assert app.states[0].startswith("受け取り済み") and not app.marks[-1] and not app.did_now()
     # the stream has ended, and later nobody is live
     app.live = ["b"]
-    app.pass_time(300)
+    app.pass_time(300, "now")
     assert app.did_now() == ["b hidden"]
     app.live = []
     app.pass_time(300)
-    assert app.did_now() == ["close"] and not app.tab._timer.running
+    assert app.did_now() == ["close"] and not app.tab._watch.running
     app.live = ["c"]
     app.pass_time(300)
     assert app.did_now() == ["c hidden"]
     # Kick says that it's enough
-    app.progress = Progress(REWARDS[-1].seconds, frozenset({1800, 3600}))
+    app.progress["now"] = Progress(REWARDS[-1].seconds, frozenset({1800, 3600}))
     while app.tab._chooser is not None:
         app.pass_time(1)
     assert app.did_now() == ["close"] and "全部" in app.message
@@ -467,26 +485,97 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     # the last one is still there the next time
     app.open()
     app.pass_time(1)
-    assert app.did_now() == ["page", "login"] and app.states[2] == "受け取れます"
+    assert app.did_now() == ["campaigns", "login"] and app.states[2] == "受け取れます"
     app.pass_time(kick_tab.PAGE_DELAY + 5)
     assert app.did_now() == [kick_drops.CLAIM_URL]
-    app.progress = Progress(REWARDS[-1].seconds, frozenset({1800, 3600, 10800}))
+    app.progress["now"] = Progress(REWARDS[-1].seconds, frozenset({1800, 3600, 10800}))
     app.pass_time(kick_tab.CHECK_INTERVAL)
     app.close()
     app.did_now()
     app.open()
     app.pass_time(700)
-    assert app.did_now() == ["page"] and all(state.startswith("受け取り済み") for state in app.states)
+    assert app.did_now() == ["campaigns"] and all(state.startswith("受け取り済み") for state in app.states)
     app.close()
     # the login isn't written down anywhere
     assert "secret" not in caplog.text and "opening a (hidden)" in caplog.text
     assert "secret" not in (app.path / "state.json").read_text("utf8")
 
 
+def test_certain_streamers(tmp_path, monkeypatch):
+    """Those have their own rewards, and aren't always live."""
+    special = campaign("special", rewards=(Reward("Fan Hat", 1200),), channels=["star", "moon"])
+    app = App(tmp_path, monkeypatch, campaigns=[special, campaign()])
+    app.progress = {}
+    app.pass_time(1)
+    assert app.did_now()[2:] == ["a hidden"] and app.states[0] == "あと 0:20"
+    assert "配信者の指定あり" in app.tab._table.item("special", "text")
+    app.live = ["a", "b", "moon"]
+    app.pass_time(300, "now")
+    assert app.did_now() == ["moon hidden"]
+    # both of them count now
+    before = app.seconds()
+    app.pass_time(200, "now", "special")
+    assert 200 <= app.seconds("special") <= 201 and app.seconds() == before + 200
+    # it's the only one, so it isn't replaced when it stops
+    app.receiving = False
+    app.stops.add(("moon", "hidden"))
+    fetch, app.tab._fetch = app.tab._fetch, lambda func, callback: (fetch(func, callback), setattr(app, "receiving", True))
+    app.pass_time(30, "now", "special")
+    assert app.did_now() == ["moon corner"] and "小さな窓" in app.message
+    assert app.seconds("special") <= 230
+    # it's done, and the rest goes on with whoever is live
+    app.progress["special"] = Progress(1200)
+    app.live = ["a", "b"]
+    app.pass_time(600, "now")
+    assert [what for what in app.did_now() if what != kick_drops.CLAIM_URL] == ["a hidden"]
+    app.close()
+
+
+def test_channels_of_the_user(tmp_path, monkeypatch):
+    app = App(tmp_path, monkeypatch)
+    app.pass_time(1)
+    app.did_now()
+    app.add("not a name")
+    assert "名前か" in app.message and not app.tab._state.wanted
+    # not live yet
+    app.tab._wanted_name.delete(0, "end")
+    app.add("https://kick.com/Friend", 10)
+    app.add("b")
+    app.add("later", "x")
+    assert [(item.name, item.minutes) for item in app.tab._state.wanted] == [("friend", 10), ("b", 0), ("later", 0)]
+    assert app.did_now() == ["b hidden"]
+    app.live = ["a", "b", "friend"]
+    app.pass_time(300, "now")
+    # it stays with the one it has, until the user wants something else
+    assert not app.did_now()
+    app.tab._wanted.selection_set("b")
+    app.tab.remove_wanted()
+    assert app.did_now() == ["friend hidden"]
+    app.tab._wanted.selection_set("later")
+    app.tab.raise_wanted()
+    assert [item.name for item in app.tab._state.wanted] == ["later", "friend"] and not app.did_now()
+    assert app.tab._wanted.selection() == ("later",)
+    app.pass_time(599, "now")
+    assert app.tab._wanted.set("friend", "watched") == "0:09"
+    # that was long enough, but there's no reason to leave
+    app.pass_time(400, "now")
+    assert app.tab._wanted.set("friend", "watched").endswith("✔") and not app.did_now()
+    app.live = ["a", "friend", "later"]
+    app.pass_time(300, "now")
+    assert [what for what in app.did_now() if what != kick_drops.CLAIM_URL] == ["later hidden"]
+    # it's still there the next time
+    app.close()
+    app.did_now()
+    app.open()
+    app.pass_time(1)
+    assert app.did_now()[2:] == ["later hidden"] and app.tab._wanted.get_children() == ("later", "friend")
+    app.close()
+
+
 def test_logging_in(tmp_path, monkeypatch):
     app = App(tmp_path, monkeypatch, ready=False)
     app.pass_time(400)
-    assert app.did_now() == ["page"] and app.buttons == ["normal", "disabled", "disabled"]
+    assert app.did_now() == ["campaigns"] and app.buttons == ["normal", "disabled", "disabled"]
     app.agree = False
     app.tab.sign_in()
     assert not app.did_now()
@@ -513,48 +602,47 @@ def test_logging_in(tmp_path, monkeypatch):
 
 def test_kick_does_not_tell(tmp_path, monkeypatch):
     app = App(tmp_path, monkeypatch)
-    State(app.campaign.id, 1900).save(tmp_path / "state.json")
-    app.path = tmp_path
+    app.path.mkdir()
+    State({"now": 1900}).save(app.path / "state.json")
     app.root.destroy()
     app.open()
     app.progress = HTTPError("", 403, "", None, None)
     app.pass_time(1)
     # it goes on with an estimate, and doesn't ask again
-    assert app.did_now() == ["page", "login", "a hidden"] and app.tab._token is None
-    app.progress = Progress(0)
+    assert app.did_now() == ["campaigns", "login", "a hidden"] and app.tab._token is None
+    app.progress = {"now": Progress(0)}
     app.pass_time(1000)
     # nobody knows if the first one was claimed already, so the page doesn't open for it
-    assert app.tab._timer.seconds == 2900 and not app.did_now() and app.states[0] == "受け取れるはず"
+    assert app.seconds() == 2900 and not app.did_now() and app.states[0] == "受け取れるはず"
     assert "目安" in app.tab._watched.cget("text")
     app.pass_time(700 + kick_tab.PAGE_DELAY)
     assert app.did_now() == [kick_drops.CLAIM_URL]
     # Kick could be behind, so it goes on for a bit longer
-    app.tab._timer.seconds = REWARDS[-1].seconds - 5
+    app.tab._state.seconds["now"] = REWARDS[-1].seconds - 5
     app.pass_time(kick_tab.EXTRA_TIME)
-    assert app.did_now() == [kick_drops.CLAIM_URL] and app.tab._timer.running
+    assert app.did_now() == [kick_drops.CLAIM_URL] and app.tab._watch.running
     app.pass_time(10)
-    assert app.did_now() == ["close"] and not app.tab._timer.running
+    assert app.did_now() == ["close"] and not app.tab._watch.running
     app.root.destroy()
 
 
 def test_problems_with_the_network(tmp_path, monkeypatch):
-    app = App(tmp_path, monkeypatch)
-    good, app.campaign = app.campaign, OSError()
+    app = App(tmp_path, monkeypatch, campaigns=OSError())
     app.pass_time(299)
-    assert app.did_now() == ["page"] and "OSError" in app.tab._period.cget("text")
-    app.campaign = good
+    assert app.did_now() == ["campaigns"] and "OSError" in app.tab._table_message.cget("text")
+    app.campaigns = [campaign()]
     app.pass_time(2)
-    assert app.did_now() == ["page", "login", "a hidden"]
+    assert app.did_now() == ["campaigns", "login", "a hidden"]
     # the time goes on without an answer, and gets corrected later
     app.progress = OSError()
     app.pass_time(320)
-    assert app.tab._timer.seconds == 920 and app.tab._token is not None
-    app.progress = Progress(840)
+    assert app.seconds() == 920 and app.tab._token is not None
+    app.progress = {"now": Progress(840)}
     app.pass_time(300)
-    assert 840 <= app.tab._timer.seconds < 1140 and app.tab._known_at is not None
+    assert 840 <= app.seconds() < 1140 and app.tab._known_at is not None
     monkeypatch.setattr(kick_drops, "fetch_streams", lambda: app.answer("streams", OSError()))
     app.pass_time(300)
-    assert app.did_now() == ["streams"] and app.tab._timer.running
+    assert app.did_now() == ["streams"] and app.tab._watch.running
     monkeypatch.setattr(kick_drops, "fetch_streams", lambda: app.answer("streams", HTTPError("", 429, "", None, None)))
     app.pass_time(1000)
     assert app.did_now() == ["streams", "close"] and "429" in app.message and app.tab._chooser is None
@@ -564,27 +652,36 @@ def test_problems_with_the_network(tmp_path, monkeypatch):
 def test_one_page_for_several_rewards(tmp_path, monkeypatch):
     app = App(tmp_path, monkeypatch)
     app.good_moment = False
-    app.pass_time(3600, counted=True)
+    app.pass_time(3500, "now")
     assert kick_drops.CLAIM_URL not in app.did_now()
     # the game is over
     app.good_moment = True
-    app.pass_time(1000, counted=True)
-    assert [what for what in app.did_now() if what != "page"] == [kick_drops.CLAIM_URL]
+    app.pass_time(1000, "now")
+    assert [what for what in app.did_now() if what != "campaigns"] == [kick_drops.CLAIM_URL]
     app.close()
 
 
 def test_new_campaign(tmp_path, monkeypatch):
-    app = App(tmp_path, monkeypatch)
+    app = App(tmp_path, monkeypatch, campaigns=[])
     app.pass_time(60)
-    app.did_now()
-    app.campaign, app.progress = campaign("Next"), Progress(0)
+    assert app.did_now() == ["campaigns"] and "ありません" in app.tab._table_message.cget("text")
+    app.campaigns = [campaign()]
     app.pass_time(kick_tab.LOAD_INTERVAL)
-    did = app.did_now()
-    assert did[-4:] == ["page", "close", "login", "a hidden"] and app.tab._name.cget("text") == "Next"
-    # it isn't started for one that's over
-    app.campaign = Campaign("Old", app.campaign.starts_at, datetime.now(timezone.utc), REWARDS)
-    app.tab.show(app.campaign)
-    assert app.did_now() == ["close"] and app.tab._chooser is None
+    assert app.did_now() == ["campaigns", "login", "a hidden"]
+    # it's over in the meantime
+    app.tab.show([campaign(hours=0.01)])
+    app.pass_time(1)
+    assert app.tab._chooser is not None
+    app.tab.show([campaign(hours=-1)])
+    app.pass_time(1)
+    assert app.did_now() == ["close"] and app.tab._chooser is None and not app.marks[-1]
+    # the user has stopped it, so it doesn't start again on its own
+    app.tab.show([campaign()])
+    app.tab.start()
+    app.tab.stop()
+    app.did_now()
+    app.pass_time(kick_tab.LOAD_INTERVAL + 10)
+    assert app.did_now() == ["campaigns"]
     app.close()
 
 
@@ -593,15 +690,15 @@ def test_streams_that_stop(tmp_path, monkeypatch):
     app.live = list("abcdefgh")
     app.stops = {("a", "hidden"), ("b", "hidden")}
     app.pass_time(1)
-    assert app.did_now()[2:] == ["a hidden", "b hidden", "c hidden"] and app.tab._timer.running
-    # one stops later on
+    assert app.did_now()[2:] == ["a hidden", "b hidden", "c hidden"] and app.tab._watch.running
+    # one stops later on, and what was counted since the last time it was fine is taken back
     app.pass_time(58)
-    seconds = app.tab._received_until
+    seconds = app.seconds()
     app.receiving = False
     app.stops.add(("d", "hidden"))
     fetch, app.tab._fetch = app.tab._fetch, lambda func, callback: (fetch(func, callback), setattr(app, "receiving", True))
     app.pass_time(2)
-    assert app.did_now() == ["d hidden", "e hidden"] and seconds <= app.tab._timer.seconds <= seconds + 2
+    assert app.did_now() == ["d hidden", "e hidden"] and seconds - 31 <= app.seconds() <= seconds - 26
     # none of them goes on
     app.tab.stop()
     app.stops = {(name, "hidden") for name in app.live}
@@ -625,30 +722,32 @@ def test_streams_that_stop(tmp_path, monkeypatch):
 def test_problems_with_the_window(tmp_path, monkeypatch):
     app = App(tmp_path, monkeypatch)
     app.path.mkdir()
-    State(app.campaign.id, way="corner").save(app.path / "state.json")
+    State(way="corner").save(app.path / "state.json")
+    app.root.destroy()
+    app.open()
     monkeypatch.setattr(kick_tab, "CHECK_INTERVAL", 10**6)
     app.pass_time(30)
     assert app.did_now()[2:] == ["a corner"]
     # the user has minimized it: it goes on once the window is back
     app.receiving, app.minimized = False, True
     app.pass_time(400)
-    assert app.tab._timer.seconds == 629 and not app.did_now() and "小さな窓" in app.message
+    assert app.seconds() == 629 and not app.did_now() and "小さな窓" in app.message
     app.tab._check_streams()
     assert not app.did_now()
     app.receiving, app.minimized = True, False
     app.pass_time(200)
-    seconds = app.tab._timer.seconds
+    seconds = app.seconds()
     assert seconds > 780
     # nothing comes in: the time stops, and the same stream is opened again
     app.receiving = False
     app.pass_time(60)
-    assert app.tab._timer.seconds <= seconds and "届いていない" in app.message
+    assert app.seconds() <= seconds and "届いていない" in app.message
     app.tab._check_streams()
-    assert app.did_now() == ["a corner"] and app.tab._timer.running
+    assert app.did_now() == ["a corner"] and app.tab._watch.running
     # a stream can't be opened
     app.live = ["broken"]
     app.tab._check_streams()
-    assert app.tab._chooser is None and not app.tab._timer.running and app.message == "made up"
+    assert app.tab._chooser is None and not app.tab._watch.running and app.message == "made up"
     app.close()
 
 
@@ -659,7 +758,7 @@ def test_real_moment():
 def test_tab_in_the_window(monkeypatch, tmp_path):
     """Nothing happens in there before the application runs."""
     monkeypatch.setattr(gui, "WORKING_DIR", tmp_path)
-    monkeypatch.setattr(kick_drops, "fetch_campaign", lambda: pytest.fail("network"))
+    monkeypatch.setattr(kick_drops, "fetch_campaigns", lambda: pytest.fail("network"))
     closed: list[float] = []
     monkeypatch.setattr(kick_browser.Browser, "close", lambda self, timeout: closed.append(timeout))
 

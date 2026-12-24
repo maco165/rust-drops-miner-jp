@@ -1,16 +1,14 @@
 """
 The Drops for Rust on Kick, as far as it goes without a window.
 
-The rewards come from the public page of Facepunch, and the list of live streams from Kick, both without a
-login. Only the progress needs one, and that login goes nowhere else. The requests say what they are. If Kick
-refuses one, that's it: nothing in here gets around that.
+The campaigns and the list of live streams are public. Only the progress needs a login, and that login goes
+nowhere else. The requests say what they are. If Kick refuses one, that's it: nothing in here gets around that.
 """
 from __future__ import annotations
 
 import re
 import sys
 import json
-import html
 import time
 import ctypes
 import urllib.request
@@ -25,8 +23,6 @@ if TYPE_CHECKING:
     from collections import abc
 
 
-PAGE_URL = "https://kick.facepunch.com/"
-STREAMS_URL = "https://kick.com/category/rust"
 CLAIM_URL = "https://kick.com/drops/inventory"
 CHANNEL_URL = "https://kick.com/{}"
 RUST_ID = 13
@@ -38,7 +34,6 @@ TIMEOUT = 15  # seconds
 MAX_SIZE = 5 * 1024 * 1024
 CAMPAIGNS_URL = "https://web.kick.com/api/v1/drops/campaigns"
 PROGRESS_URL = "https://web.kick.com/api/v1/drops/progress"
-UNITS = {"Minute": 60, "Hour": 60 * 60}
 ACCEPTS_NOTIFICATIONS = 5  # QUNS_ACCEPTS_NOTIFICATIONS
 # The page of a stream stops it when it can't be seen, if it has been live for longer than about a day.
 # That's only what it looked like with a few of them.
@@ -53,43 +48,53 @@ class Reward:
 
 @dataclass(frozen=True)
 class Campaign:
+    id: str
     name: str
     starts_at: datetime
     ends_at: datetime
     rewards: tuple[Reward, ...]
+    # if there are none, every stream of the game counts
+    channels: frozenset[str] = frozenset()
 
     @property
-    def id(self) -> str:
-        return f"{self.name}|{int(self.ends_at.timestamp())}"
+    def seconds(self) -> int:
+        return self.rewards[-1].seconds
 
     def is_active(self, now: datetime) -> bool:
         return self.starts_at <= now < self.ends_at
 
+    def counts(self, channel: str) -> bool:
+        return not self.channels or channel in self.channels
 
-def parse_page(page: str) -> Campaign | None:
+
+def _parse_date(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace('Z', "+00:00"))
+
+
+def parse_campaigns(text: str) -> list[Campaign]:
     """
-    Returns None if there's no campaign, or if the page has changed too much to understand it.
+    Returns the ones for Rust that aren't over. Those that need certain streamers come first, because
+    these aren't always live.
     """
-    title = re.search(r'class="event-title">([^<]+)<', page)
-    dates = re.findall(r'class="date" data-date-id="[^"]*-(\d{9,11})"', page)
-    rewards = re.findall(
-        r'class="drop-type">([^<]+)</span>\s*<div class="drop-time">.*?'
-        r'<span>(\d{1,4}) (Minute|Hour)s?</span>',
-        page,
-        re.S,
-    )
-    if title is None or len(dates) < 2 or not rewards:
-        return None
-    starts_at, ends_at = (datetime.fromtimestamp(int(date), timezone.utc) for date in dates[:2])
-    return Campaign(
-        html.unescape(title[1]).strip(),
-        starts_at,
-        ends_at,
-        tuple(sorted(
-            (Reward(html.unescape(name).strip(), int(n) * UNITS[unit]) for name, n, unit in rewards),
+    found: list[Campaign] = []
+    for item in json.loads(text)["data"] or ():
+        if (item.get("category") or {}).get("id") != RUST_ID or item.get("status") == "expired":
+            continue
+        rewards = sorted(
+            (Reward(str(reward["name"]).strip(), int(reward["required_units"]) * 60)
+             for reward in item.get("rewards") or ()),
             key=lambda reward: reward.seconds,
-        )),
-    )
+        )
+        if rewards:
+            found.append(Campaign(
+                str(item["id"]),
+                str(item["name"]).strip(),
+                _parse_date(item["starts_at"]),
+                _parse_date(item["ends_at"]),
+                tuple(rewards),
+                frozenset(str(channel["slug"]).lower() for channel in item.get("channels") or ()),
+            ))
+    return sorted(found, key=lambda campaign: (not campaign.channels, campaign.ends_at))
 
 
 def parse_streams(text: str) -> list[str]:
@@ -106,15 +111,14 @@ def parse_streams(text: str) -> list[str]:
         # these ask something first, so they don't start by themselves
         if not item.get("is_mature")
         # it's going to be a part of an address
-        and re.fullmatch(r"[\w-]{1,50}", name := str(item["channel"]["slug"]), re.ASCII)
+        and re.fullmatch(r"[\w-]{1,50}", name := str(item["channel"]["slug"]).lower(), re.ASCII)
     ]
     return [name for *_, name in sorted(found, key=lambda entry: entry[:2])]
 
 
 def _is_young(start_time: object) -> bool:
     try:
-        started_at = datetime.fromisoformat(str(start_time).replace('Z', "+00:00"))
-        return datetime.now(timezone.utc) - started_at < YOUNG
+        return datetime.now(timezone.utc) - _parse_date(str(start_time)) < YOUNG
     except (ValueError, TypeError):
         return False
 
@@ -136,8 +140,8 @@ def _fetch(url: str, token: str | None = None) -> str:
         return response.read(MAX_SIZE).decode("utf8", errors="replace")
 
 
-def fetch_campaign() -> Campaign | None:
-    return parse_page(_fetch(PAGE_URL))
+def fetch_campaigns() -> list[Campaign]:
+    return parse_campaigns(_fetch(CAMPAIGNS_URL))
 
 
 def fetch_streams() -> list[str]:
@@ -146,49 +150,70 @@ def fetch_streams() -> list[str]:
 
 @dataclass(frozen=True)
 class Progress:
-    """What Kick itself says about the current campaign."""
+    """What Kick itself says about a campaign."""
     seconds: int = 0
     # rewards are told apart by the time they need
     claimed: frozenset[int] = frozenset()
 
 
-def parse_progress(campaigns: str, progress: str) -> Progress:
-    current = {
-        item["id"] for item in json.loads(campaigns)["data"] or ()
-        if (item.get("category") or {}).get("id") == RUST_ID and item.get("status") == "active"
+def parse_progress(text: str) -> dict[str, Progress]:
+    """By the ID of the campaign. The ones that weren't watched yet are missing."""
+    return {
+        str(item["id"]): Progress(
+            int(item.get("progress_units") or 0) * 60,
+            frozenset(
+                int(reward["required_units"]) * 60
+                for reward in item.get("rewards") or () if reward.get("claimed")
+            ),
+        )
+        for item in json.loads(text)["data"] or ()
     }
-    for item in json.loads(progress)["data"] or ():
-        if item["id"] in current:
-            return Progress(
-                int(item.get("progress_units") or 0) * 60,
-                frozenset(
-                    int(reward["required_units"]) * 60
-                    for reward in item.get("rewards") or () if reward.get("claimed")
-                ),
-            )
-    # nothing has been watched yet
-    return Progress()
 
 
-def fetch_progress(token: str) -> Progress:
-    return parse_progress(_fetch(CAMPAIGNS_URL), _fetch(PROGRESS_URL, token))
+def fetch_progress(token: str) -> dict[str, Progress]:
+    return parse_progress(_fetch(PROGRESS_URL, token))
+
+
+@dataclass
+class Wanted:
+    """A channel that the user has asked for."""
+    name: str
+    minutes: int = 0  # for as long as it's live, if there are none
+    seconds: float = 0  # watched so far
+
+    @property
+    def finished(self) -> bool:
+        return 0 < self.minutes * 60 <= self.seconds
+
+
+def parse_channel(text: str) -> str | None:
+    """Accepts a name or an address."""
+    match = re.fullmatch(r"(?:(?:https?://)?(?:www\.)?kick\.com/)?@?([\w-]{1,50})/?(?:\?.*)?", text.strip(), re.ASCII)
+    return match[1].lower() if match is not None else None
 
 
 class Chooser:
     """
-    Keeps to one stream for as long as it's live. Kick only counts one at a time anyway.
+    Keeps to one stream for as long as that makes sense. Kick only counts one at a time anyway.
     """
     def __init__(self) -> None:
         self.current: str | None = None
         self._skipped: set[str] = set()
 
-    def update(self, live: list[str]) -> str | None:
+    def update(
+        self, live: list[str], campaigns: abc.Iterable[Campaign], wanted: abc.Iterable[str] = ()
+    ) -> str | None:
         """
-        Returns the channel that has to be opened now, if there is one.
+        Returns the channel that has to be opened now, if there is one. Only what isn't finished counts.
+        What the user has asked for comes first, and after that, one campaign after the other.
         """
-        if self.current in live:
+        good = [name for name in live if name not in self._skipped]
+        groups = [[name for name in wanted if name in good]]
+        groups += [[name for name in good if campaign.counts(name)] for campaign in campaigns]
+        best = next((group for group in groups if group), [])
+        if self.current in best:
             return None
-        self.current = next((name for name in live if name not in self._skipped), None)
+        self.current = best[0] if best else None
         return self.current
 
     def skip(self) -> None:
@@ -217,12 +242,8 @@ def is_good_moment() -> bool:
     return state.value == ACCEPTS_NOTIFICATIONS and idle < 60
 
 
-class WatchTimer:
-    """
-    Counts in between the answers from Kick, or on its own if there are none.
-    """
-    def __init__(self, seconds: float = 0, clock: abc.Callable[[], float] = awake_time) -> None:
-        self.seconds = seconds
+class Stopwatch:
+    def __init__(self, clock: abc.Callable[[], float] = awake_time) -> None:
         self._clock = clock
         self._last: float | None = None
 
@@ -235,49 +256,50 @@ class WatchTimer:
             self._last = self._clock()
 
     def stop(self) -> None:
-        self.tick()
         self._last = None
 
-    def tick(self) -> None:
+    def take(self) -> float:
+        """How many seconds have passed since the last call"""
         if self._last is None:
-            return
+            return 0
         now = self._clock()
-        self.seconds += now - self._last
-        self._last = now
-
-    def correct(self, seconds: float) -> None:
-        self.tick()
-        self.seconds = seconds
+        passed, self._last = now - self._last, now
+        return passed
 
 
 @dataclass
 class State:
-    """What has to survive closing the window."""
-    campaign_id: str = ''
-    seconds: float = 0
-    claimed: set[str] = field(default_factory=set)
+    """What has to survive closing the window. Everything about a campaign goes by its ID."""
+    seconds: dict[str, float] = field(default_factory=dict)
+    # rewards are told apart by the time they need
+    claimed: dict[str, set[int]] = field(default_factory=dict)
     # of showing a stream
     way: str = ''
+    wanted: list[Wanted] = field(default_factory=list)
 
     @classmethod
-    def load(cls, path: Path, campaign: Campaign) -> State:
+    def load(cls, path: Path) -> State:
         try:
             data = json.loads(path.read_text(encoding="utf8"))
-            state = cls(
-                data["campaign_id"], max(0.0, float(data["seconds"])), set(data["claimed"]),
-                str(data.get("way", '')),
+            return cls(
+                {str(key): max(0.0, float(value)) for key, value in data["seconds"].items()},
+                {str(key): {int(value) for value in values} for key, values in data["claimed"].items()},
+                str(data["way"]),
+                [
+                    Wanted(channel, max(0, int(minutes)), max(0.0, float(seconds)))
+                    for name, minutes, seconds in data["wanted"]
+                    if (channel := parse_channel(name)) is not None
+                ],
             )
-        except (OSError, ValueError, KeyError, TypeError):
-            state = cls()
-        # the time starts over with every campaign
-        return state if state.campaign_id == campaign.id else cls(campaign.id, way=state.way)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return cls()
 
     def save(self, path: Path) -> None:
         new_path = path.with_name(f"{path.name}.new")
         new_path.write_text(json.dumps({
-            "campaign_id": self.campaign_id,
-            "seconds": round(self.seconds, 1),
-            "claimed": sorted(self.claimed),
+            "seconds": {key: round(value, 1) for key, value in self.seconds.items()},
+            "claimed": {key: sorted(values) for key, values in self.claimed.items()},
             "way": self.way,
+            "wanted": [[item.name, item.minutes, round(item.seconds, 1)] for item in self.wanted],
         }, ensure_ascii=False, indent=4), encoding="utf8")
         new_path.replace(path)
