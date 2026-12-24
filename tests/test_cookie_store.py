@@ -17,12 +17,38 @@ import aiohttp
 from yarl import URL
 
 import cookie_store
-from cookie_store import HEADER, load_cookies, save_cookies
+from cookie_store import load_cookies, save_cookies
+
+if sys.platform == "win32":
+    HEADER = cookie_store.HEADER
+else:
+    import secret_store
+    HEADER = secret_store.HEADER
 
 SITE = URL("https://www.twitch.tv")
 VALUES = {"auth-token": "fake-token-abc", "persistent": "987654321", "unique_id": "fake-device-xyz"}
 
-windows_only = pytest.mark.skipif(sys.platform != "win32", reason="uses DPAPI")
+windows_only = pytest.mark.skipif(
+    sys.platform != "win32", reason="files in use can be replaced on other systems"
+)
+
+
+@pytest.fixture(autouse=True)
+def vault(monkeypatch) -> list[bytes]:
+    """Stands in for the keychain, or for the keyring of the desktop."""
+    keys: list[bytes] = []
+    if sys.platform != "win32":
+        monkeypatch.setattr(secret_store, "_key", None)
+        monkeypatch.setattr(secret_store, "_read_key", lambda: keys[-1] if keys else None)
+        monkeypatch.setattr(secret_store, "_save_key", keys.append)
+    return keys
+
+
+def break_encryption(monkeypatch, name: str, func) -> None:
+    if sys.platform == "win32":
+        monkeypatch.setattr(cookie_store.win32crypt, f"Crypt{name.title()}Data", func)
+    else:
+        monkeypatch.setattr(secret_store, name, func)
 
 
 @pytest.fixture
@@ -84,13 +110,11 @@ def test_round_trip(path):
     run(check)
 
 
-@windows_only
 def test_file_has_no_plain_values(path):
     run(lambda: save_cookies(make_jar(), path))
     assert_encrypted(path)
 
 
-@windows_only
 def test_plain_values_never_reach_the_disk(path, monkeypatch):
     written: list[bytes] = []
     # everything has to go through here before it replaces the file
@@ -103,7 +127,6 @@ def test_plain_values_never_reach_the_disk(path, monkeypatch):
     assert not [value for value in VALUES.values() if value.encode() in written[0]]
 
 
-@windows_only
 def test_scope_and_expiration_are_kept(path):
     def check():
         jar = aiohttp.CookieJar()
@@ -124,7 +147,6 @@ def test_scope_and_expiration_are_kept(path):
     run(check)
 
 
-@windows_only
 @pytest.mark.parametrize("kind", ["current", "pickle"])
 def test_plain_file_is_encrypted_after_loading(path, kind):
     def check():
@@ -142,14 +164,13 @@ def test_plain_file_is_encrypted_after_loading(path, kind):
     run(check)
 
 
-@windows_only
 def test_login_is_kept_when_encrypting_a_plain_file_fails(path, monkeypatch, caplog):
     def fail(*args):
         raise OSError(VALUES["auth-token"])
 
     def check():
         make_jar().save(path)
-        monkeypatch.setattr(cookie_store.win32crypt, "CryptProtectData", fail)
+        break_encryption(monkeypatch, "protect", fail)
         assert values(load(path)) == VALUES
 
     run(check)
@@ -157,7 +178,6 @@ def test_login_is_kept_when_encrypting_a_plain_file_fails(path, monkeypatch, cap
     assert VALUES["auth-token"] not in caplog.text
 
 
-@windows_only
 def test_failed_save_keeps_the_previous_file(path, monkeypatch):
     def fail(*args):
         raise PermissionError
@@ -178,9 +198,9 @@ def damage(data: bytes) -> bytes:
 
 
 @pytest.mark.parametrize("change", [
-    pytest.param(damage, marks=windows_only),
-    pytest.param(lambda data: data[:len(data) // 2], marks=windows_only),
-    pytest.param(lambda data: HEADER, marks=windows_only),
+    damage,
+    lambda data: data[:len(data) // 2],
+    lambda data: HEADER,
     lambda data: b"",
     lambda data: b"\x00garbage" * 20,
     lambda data: json.dumps([VALUES]).encode(),
@@ -215,7 +235,6 @@ def test_file_in_use_does_not_stop_the_application(path, monkeypatch, caplog):
     assert not any(value in caplog.text for value in VALUES.values())
 
 
-@windows_only
 def test_file_in_use_for_a_moment(path, monkeypatch):
     monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
     calls = {"replace": 0, "read_bytes": 0}
@@ -237,7 +256,6 @@ def test_file_in_use_for_a_moment(path, monkeypatch):
     assert run(lambda: values(load(path))) == VALUES
 
 
-@windows_only
 @pytest.mark.parametrize("reason", ["in use", "from another PC"])
 def test_unreadable_login_is_not_overwritten(path, monkeypatch, reason):
     monkeypatch.setattr(cookie_store, "ATTEMPT_DELAY", 0)
@@ -246,10 +264,13 @@ def test_unreadable_login_is_not_overwritten(path, monkeypatch, reason):
 
     def open_and_close(login: bool):
         with monkeypatch.context() as patch:
-            target, name = (Path, "read_bytes") if reason == "in use" else (
-                cookie_store.win32crypt, "CryptUnprotectData"
-            )
-            patch.setattr(target, name, lambda *args: (_ for _ in ()).throw(PermissionError()))
+            def fail(*args):
+                raise PermissionError
+
+            if reason == "in use":
+                patch.setattr(Path, "read_bytes", fail)
+            else:
+                break_encryption(patch, "unprotect", fail)
             jar = load(path)
         assert not values(jar)
         # the client always has something from Twitch, even without a login

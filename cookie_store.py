@@ -1,6 +1,6 @@
 """
-Keeps the saved login unreadable to anyone but the Windows user who made it.
-Other systems keep using the file format of aiohttp.
+Keeps the saved login unreadable to anyone but the user who made it.
+Windows does the encryption by itself, and 'secret_store' does it on other systems.
 Also removes the login that's left behind by the browser.
 """
 from __future__ import annotations
@@ -21,6 +21,8 @@ from yarl import URL
 
 if sys.platform == "win32":
     import win32crypt
+else:
+    import secret_store
 
 if TYPE_CHECKING:
     from collections import abc
@@ -97,12 +99,12 @@ def _retry(func: abc.Callable[[], _T]) -> _T:
 
 
 def _write(jar: CookieJar, path: Path) -> None:
-    if sys.platform != "win32":
-        jar.save(path)
-        return
-    data = HEADER + win32crypt.CryptProtectData(
-        _dump(jar), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN
-    )
+    if sys.platform == "win32":
+        data = HEADER + win32crypt.CryptProtectData(
+            _dump(jar), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN
+        )
+    else:
+        data = secret_store.protect(_dump(jar))
     new_path = path.with_name(f"{path.name}.new")
     try:
         with new_path.open("wb") as file:
@@ -139,11 +141,12 @@ def load_cookies(jar: CookieJar, path: Path) -> None:
     """
     # NOTE: only the type of an error is logged, because its message could include the cookies
     try:
-        if sys.platform != "win32":
-            jar.load(path)
-            return
         data = _retry(path.read_bytes)
-        if data.startswith(HEADER):
+        if sys.platform != "win32":
+            if data.startswith(secret_store.HEADER):
+                _restore(jar, secret_store.unprotect(data))
+                return
+        elif data.startswith(HEADER):
             _restore(jar, win32crypt.CryptUnprotectData(
                 data[len(HEADER):], None, None, None, CRYPTPROTECT_UI_FORBIDDEN
             )[1])
@@ -174,8 +177,10 @@ async def remove_browser_profile(folder: str) -> str | None:
         if not os.path.exists(folder):
             return None
         await asyncio.sleep(PROFILE_DELAY)
+    message = "ログインに使ったブラウザの一時フォルダを消せませんでした。ログインした状態が残っています。"
+    if sys.platform != "win32":
+        return f"{message}{folder} を消してください。"
     return (
-        "ログインに使ったブラウザの一時フォルダを消せませんでした。ログインした状態が残っています。"
-        "エクスプローラーの場所の欄に %TEMP% と入力して開き、"
+        f"{message}エクスプローラーの場所の欄に %TEMP% と入力して開き、"
         f"{os.path.basename(folder)} を消してください。"
     )
