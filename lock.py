@@ -71,6 +71,8 @@ def main() -> None:
         line for raw_line in (ROOT / "requirements.txt").read_text(encoding="utf8").splitlines()
         if (line := raw_line.partition('#')[0].strip())
     ]
+    # these do the installing, and build grapheme, which has only its source code on PyPI
+    lock(["pip", "setuptools"], ROOT / "requirements-setup.lock.txt")
     lock(runtime, ROOT / "requirements.lock.txt")
     lock(["pyinstaller", "pytest"], ROOT / "requirements-dev.lock.txt")
 

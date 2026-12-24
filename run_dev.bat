@@ -1,11 +1,12 @@
 @echo off
 cls
-set dirpath=%~dp0
-if "%dirpath:~-1%" == "\" set dirpath=%dirpath:~0,-1%
+set "dirpath=%~dp0"
+if "%dirpath:~-1%" == "\" set "dirpath=%dirpath:~0,-1%"
 set /p "choice=Start with a console? (y/n) "
 if "%choice%"=="y" (
     set "exepath=%dirpath%\env\scripts\python"
 ) else (
     set "exepath=%dirpath%\env\scripts\pythonw"
 )
-start "RustDropsMinerJP" "%exepath%" "%dirpath%\main.py"
+REM Without -E, tkinter runs the .Tk.py file from the current folder, if there's one
+start "RustDropsMinerJP" "%exepath%" -E "%dirpath%\main.py"

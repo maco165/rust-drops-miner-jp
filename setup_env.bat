@@ -28,11 +28,11 @@ if not exist "%dirpath%\env" (
     )
 )
 
-REM Activate the virtual environment and install requirements
+REM Install the requirements. The hash of everything is checked. Without --no-build-isolation,
+REM pip also downloads the newest setuptools for building, and doesn't check that one.
 echo:
 echo Installing requirements.lock.txt...
-"%dirpath%\env\scripts\python" -m pip install -U pip
-"%dirpath%\env\scripts\pip" install --require-hashes -r "%dirpath%\requirements.lock.txt"
+"%dirpath%\env\scripts\python" -m pip install --require-hashes -r "%dirpath%\requirements-setup.lock.txt" && "%dirpath%\env\scripts\python" -m pip install --require-hashes --no-build-isolation -r "%dirpath%\requirements.lock.txt"
 if %errorlevel% NEQ 0 (
     echo:
     echo Failed to install requirements.

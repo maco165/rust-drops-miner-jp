@@ -1947,7 +1947,8 @@ class SettingsPanel:
             flags.append("--tray")
         if not IS_PACKAGED:
             # non-packaged autostart has to be done through the venv path pythonw
-            return f"\"{SCRIPTS_PATH / 'pythonw'!s}\" {self._get_self_path()} {' '.join(flags)}"
+            # NOTE: '-E' is there for the same reason as in run_dev.bat
+            return f"\"{SCRIPTS_PATH / 'pythonw'!s}\" -E {self._get_self_path()} {' '.join(flags)}"
         return f"{self._get_self_path()} {' '.join(flags)}"
 
     def _get_linux_autostart_filepath(self) -> Path:
