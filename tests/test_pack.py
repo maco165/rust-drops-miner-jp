@@ -5,6 +5,8 @@ Everything is made up in a temporary folder - the real build isn't touched.
 from __future__ import annotations
 
 import sys
+import shutil
+import tarfile
 import zipfile
 import subprocess
 from importlib import metadata
@@ -40,7 +42,7 @@ def root(tmp_path, monkeypatch) -> Path:
         path.write_text(text, encoding="utf8")
     monkeypatch.setattr(pack, "ROOT", root)
     monkeypatch.setattr(pack, "DIST_PATH", dist)
-    monkeypatch.setattr(pack, "ZIP_PATH", root / "dist" / "app.zip")
+    monkeypatch.setattr(pack, "ARCHIVE_PATH", root / "dist" / "app.zip")
     monkeypatch.setattr(pack, "COLLECT_PATH", root / "build" / "COLLECT-00.toc")
     monkeypatch.setattr(pack, "TOC_PATHS", [pack.COLLECT_PATH])
     monkeypatch.setattr(sys, "argv", ["pack.py"])
@@ -55,7 +57,7 @@ def root(tmp_path, monkeypatch) -> Path:
         ("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "test"),
     ):
         subprocess.run(("git", *args), cwd=root, check=True)
-    pack.ZIP_PATH.write_text("from an earlier run", encoding="utf8")
+    pack.ARCHIVE_PATH.write_text("from an earlier run", encoding="utf8")
     return root
 
 
@@ -69,7 +71,7 @@ def write_toc(files: list[tuple[str, Path]]) -> None:
 
 def test_archive_has_the_whole_folder_and_all_licenses(root):
     pack.main()
-    with zipfile.ZipFile(pack.ZIP_PATH) as archive:
+    with zipfile.ZipFile(pack.ARCHIVE_PATH) as archive:
         files = {name for name in archive.namelist() if not name.endswith('/')}
     assert files == {
         f"{pack.APP_NAME}/{name}" for name in (
@@ -83,6 +85,27 @@ def test_archive_has_the_whole_folder_and_all_licenses(root):
     }
 
 
+def test_archive_for_other_systems(root, monkeypatch):
+    monkeypatch.setattr(pack, "ARCHIVE_PATH", root / "dist" / "app.tar.gz")
+    pack.main()
+    with tarfile.open(pack.ARCHIVE_PATH) as archive:
+        members = {member.name: member for member in archive.getmembers()}
+    assert f"{pack.APP_NAME}/THIRD-PARTY-LICENSES.txt" in members
+    assert f"{pack.APP_NAME}/_internal/demo.py" in members
+    # it'd be the name of whoever has made it
+    assert {(member.uname, member.uid) for member in members.values()} == {("", 0)}
+
+
+@pytest.mark.skipif(shutil.which("dpkg") is None, reason="needs Ubuntu or Debian")
+def test_libraries_of_the_system():
+    known = next(Path("/usr/lib").rglob("libz.so.1"))
+    components, unknown = pack.system_packages({known, Path("/usr/lib/made-up.so")})
+    assert unknown == {Path("/usr/lib/made-up.so")}
+    component, = components
+    assert component.name == "zlib1g" and component.version in component.source_url
+    assert b"zlib" in component.texts["copyright"].lower()
+
+
 @pytest.mark.parametrize(
     "path", ["env/Scripts/unknown.dll", "env/Lib/site-packages/unknown.dll", "../java/unknown.dll"]
 )
@@ -91,14 +114,14 @@ def test_stops_on_a_file_of_unknown_origin(root, path):
     write_toc([("unknown.dll", (root / path).resolve())])
     with pytest.raises(SystemExit, match="unknown.dll"):
         pack.main()
-    assert not pack.ZIP_PATH.exists()
+    assert not pack.ARCHIVE_PATH.exists()
 
 
 def test_stops_on_a_file_the_build_did_not_make(root):
     (pack.DIST_PATH / "cookies.jar").write_text("made up", encoding="utf8")
     with pytest.raises(SystemExit, match="cookies.jar"):
         pack.main()
-    assert not pack.ZIP_PATH.exists()
+    assert not pack.ARCHIVE_PATH.exists()
 
 
 def test_stops_on_a_package_without_a_license_text(root):
@@ -106,7 +129,7 @@ def test_stops_on_a_package_without_a_license_text(root):
     (info_path / "RECORD").write_text("demo.py,,\n", encoding="utf8")
     with pytest.raises(SystemExit, match="No license found for: demo"):
         pack.main()
-    assert not pack.ZIP_PATH.exists()
+    assert not pack.ARCHIVE_PATH.exists()
 
 
 @pytest.mark.parametrize("args", [["--check"], []], ids=["before_build", "after_build"])
@@ -115,4 +138,4 @@ def test_stops_on_uncommitted_changes(root, monkeypatch, args):
     (root / "new.py").write_text('', encoding="utf8")
     with pytest.raises(SystemExit, match="Commit the changes first"):
         pack.main()
-    assert not pack.ZIP_PATH.exists()
+    assert not pack.ARCHIVE_PATH.exists()

@@ -1,0 +1,5 @@
+# the ZIP files that GitHub makes follow these too
+*.sh text eol=lf
+# the other ones are stored like this already
+run_dev.bat text eol=crlf
+tools/pack.bat text eol=crlf

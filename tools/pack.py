@@ -1,20 +1,23 @@
 """
 Packs the built executable together with the licenses, and the source code locations,
-of everything that's inside of it. Meant to be started by pack.bat: with --check before a build,
-and without it right after.
+of everything that's inside of it. Meant to be started by pack.bat or pack.sh: with --check
+before a build, and without it right after.
 """
 from __future__ import annotations
 
+import io
 import re
 import ast
 import sys
+import time
+import tarfile
 import zipfile
 import platform
 import subprocess
 from pathlib import Path
 from importlib import metadata
 from os.path import normcase
-from typing import Any, TYPE_CHECKING
+from typing import Any, NamedTuple, TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
@@ -28,8 +31,13 @@ if TYPE_CHECKING:
 APP_NAME = "Rust Drops Miner JP"
 REPO_URL = "https://github.com/maco165/rust-drops-miner-jp"
 DIST_PATH = Path(ROOT, "dist", APP_NAME)
+SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
+SCRIPT = "bat" if sys.platform == "win32" else "sh"
 # GitHub replaces spaces in the names of released files
-ZIP_PATH = Path(ROOT, "dist", f"{APP_NAME.replace(' ', '-')}-v{JP_VERSION}.zip")
+ARCHIVE_PATH = Path(ROOT, "dist", f"{APP_NAME.replace(' ', '-')}-v{JP_VERSION}-{SYSTEM}" + (
+    # a ZIP file made in here wouldn't keep the permission to run
+    ".zip" if sys.platform == "win32" else f"-{platform.machine()}.tar.gz"
+))
 # Lists of everything PyInstaller has put into the executable, and into the folder next to it
 COLLECT_PATH = Path(ROOT, "build", "build", "COLLECT-00.toc")
 TOC_PATHS = [COLLECT_PATH, *(COLLECT_PATH.with_name(f"{name}-00.toc") for name in ("PKG", "PYZ"))]
@@ -51,7 +59,7 @@ Rust Drops Miner JP に同梱しているもの
 {repo_url}
 
 このツール自身のコードは MIT License です (LICENSE.txt)。
-exe と _internal フォルダには、下の一覧の部品が入っています。AGPL-3.0 の zendriver を含むため、その全体を AGPL-3.0 の条件で配布します。
+実行ファイルと _internal フォルダには、下の一覧の部品が入っています。AGPL-3.0 の zendriver を含むため、その全体を AGPL-3.0 の条件で配布します。
 それぞれのライセンスの本文は、licenses フォルダにあります。
 
 
@@ -59,11 +67,19 @@ exe と _internal フォルダには、下の一覧の部品が入っていま�
 
 {repo_url}/tree/{commit}
 
-setup_env.bat と tools の build.bat を順に実行すると、一覧の版の部品で exe を作り直せます。部品を、手を加えた版に替えて作ることもできます。
+setup_env.{script} と tools の build.{script} を順に実行すると、一覧の版の部品で作り直せます。部品を、手を加えた版に替えて作ることもできます。
 
 
 ■ 同梱している部品
 """
+
+
+class Component(NamedTuple):
+    name: str
+    version: str
+    license: str
+    source_url: str
+    texts: dict[str, bytes]
 
 
 def bundled_files(node: Any) -> abc.Iterator[Path]:
@@ -71,7 +87,8 @@ def bundled_files(node: Any) -> abc.Iterator[Path]:
         return
     if len(node) == 3 and all(isinstance(item, str) for item in node):
         # (name inside the executable, source path, type)
-        if node[1] not in ('', '-'):
+        # links only point at other files that are inside too
+        if node[1] not in ('', '-') and node[2] != "SYMLINK":
             yield Path(node[1])
         return
     for item in node:
@@ -95,14 +112,15 @@ def check_dist() -> None:
         ]))
 
 
-def bundled_packages() -> list[metadata.Distribution]:
+def bundled_packages() -> tuple[list[metadata.Distribution], list[Component]]:
+    """Returns what comes from PyPI, and what comes from the system."""
     owners = {
         normcase(dist.locate_file(file)): dist
         for dist in metadata.distributions()
         for file in dist.files or ()
     }
     packages: dict[str, metadata.Distribution] = {}
-    unknown: set[str] = set()
+    others: set[Path] = set()
     for toc_path in TOC_PATHS:
         for path in bundled_files(ast.literal_eval(toc_path.read_text(encoding="utf8"))):
             if (dist := owners.get(normcase(path))) is not None:
@@ -112,13 +130,62 @@ def bundled_packages() -> list[metadata.Distribution]:
                 or path.is_relative_to(sys.prefix)  # env is inside of ROOT
                 or not (path.is_relative_to(ROOT) or path.is_relative_to(sys.base_prefix))
             ):
-                unknown.add(str(path))
-    if unknown:
+                others.add(path)
+    system: list[Component] = []
+    if sys.platform == "linux":
+        system, others = system_packages(others)
+    if others:
         sys.exit('\n'.join([
             "These files are inside the executable, but it's not known who made them:",
-            *sorted(unknown),
+            *sorted(map(str, others)),
         ]))
-    return sorted(packages.values(), key=lambda dist: dist.name.lower())
+    return sorted(packages.values(), key=lambda dist: dist.name.lower()), system
+
+
+def system_packages(paths: set[Path]) -> tuple[list[Component], set[Path]]:
+    """Finds out what the libraries of the system belong to. Only for Ubuntu and Debian."""
+    def ask(*command: str) -> str | None:
+        result = subprocess.run(command, capture_output=True, encoding="utf8")
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    names: set[str] = set()
+    unknown: set[Path] = set()
+    for path in paths:
+        # /lib is just a link to /usr/lib, and packages use either of these
+        for candidate in (str(path), str(path.resolve()), str(path).removeprefix("/usr")):
+            owners = [
+                line for line in (ask("dpkg", "-S", candidate) or '').splitlines()
+                # these say that a package replaces a file of another one
+                if not line.startswith("diversion by ")
+            ]
+            if owners:
+                names.add(owners[0].partition(": ")[0].partition(", ")[0])
+                break
+        else:
+            unknown.add(path)
+    components: list[Component] = []
+    for name in sorted(names):
+        details = ask("dpkg-query", "-W", "-f", "${Version}\t${source:Package}\t${source:Version}", name)
+        if details is None:
+            sys.exit(f"There's no information about the package: {name}")
+        version, source, source_version = details.split('\t')
+        name = name.partition(':')[0]
+        path = Path("/usr/share/doc", name, "copyright")
+        text = path.read_text(encoding="utf8", errors="replace") if path.exists() else ''
+        licenses = sorted(set(re.findall(r"^License: *(\S.*?)\s*$", text, re.M)), key=str.lower)
+        texts = {"copyright": path.read_bytes()} if text else {}
+        # these are only mentioned in there, instead of being included
+        for common in sorted(set(re.findall(r"/usr/share/common-licenses/([\w.+-]*\w)", text))):
+            if (common_path := Path("/usr/share/common-licenses", common)).exists():
+                texts[f"common-licenses/{common}"] = common_path.read_bytes()
+        components.append(Component(
+            name,
+            version,
+            ", ".join(licenses[:6]) or "本文を見てください",
+            f"https://launchpad.net/ubuntu/+source/{source}/{source_version}",
+            texts,
+        ))
+    return components, unknown
 
 
 def license_name(dist: metadata.Distribution) -> str:
@@ -158,9 +225,43 @@ def git(*args: str) -> str:
     ).stdout.strip()
 
 
+def python_license() -> bytes:
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for folder in (Path(sys.base_prefix), Path(sys.base_prefix, "lib", version)):
+        if (path := folder / "LICENSE.txt").exists():
+            return path.read_bytes()
+    return b''
+
+
+def write_archive(files: dict[str, Path | bytes]) -> None:
+    if ARCHIVE_PATH.suffix == ".zip":
+        with zipfile.ZipFile(ARCHIVE_PATH, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, content in files.items():
+                if isinstance(content, bytes):
+                    archive.writestr(name, content)
+                else:
+                    archive.write(content, name)
+        return
+
+    def anonymous(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        # nobody else needs to know the name of the user who made it
+        info.uid = info.gid = 0
+        info.uname = info.gname = ''
+        return info
+
+    with tarfile.open(ARCHIVE_PATH, "w:gz") as archive:
+        for name, content in files.items():
+            if isinstance(content, bytes):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode, info.mtime = len(content), 0o644, int(time.time())
+                archive.addfile(info, io.BytesIO(content))
+            else:
+                archive.add(content, name, recursive=False, filter=anonymous)
+
+
 def main() -> None:
     # an archive from an earlier run can't be mistaken for the current one, if anything fails
-    ZIP_PATH.unlink(missing_ok=True)
+    ARCHIVE_PATH.unlink(missing_ok=True)
     if git("status", "--porcelain"):
         sys.exit("Commit the changes first - the archive has to point at the exact source code.")
     if "--check" in sys.argv[1:]:
@@ -168,34 +269,40 @@ def main() -> None:
     check_dist()
     commit = git("rev-parse", "HEAD")
     python_version = platform.python_version()
-    components = [(
+    components = [Component(
         "Python",
         python_version,
         "PSF License (本文に、OpenSSL・Tcl/Tk・libffi・bzip2 などの分も入っています)",
         f"https://www.python.org/downloads/release/python-{python_version.replace('.', '')}/",
-        {"LICENSE.txt": Path(sys.base_prefix, "LICENSE.txt").read_bytes()},
+        {"LICENSE.txt": text} if (text := python_license()) else {},
     )]
-    for dist in bundled_packages():
+    packages, system = bundled_packages()
+    for dist in packages:
         source_url = SOURCE_URLS.get(
             dist.name, "https://pypi.org/project/{name}/{version}/#files"
         ).format(name=dist.name, version=dist.version)
-        components.append(
-            (dist.name, dist.version, license_name(dist), source_url, license_texts(dist))
-        )
-    if missing := [name for name, _, license, _, texts in components if not (license and texts)]:
+        components.append(Component(
+            dist.name, dist.version, license_name(dist), source_url, license_texts(dist)
+        ))
+    components.extend(system)
+    if missing := [item.name for item in components if not (item.license and item.texts)]:
         sys.exit(f"No license found for: {', '.join(missing)}")
 
-    notice = NOTICE.format(repo_url=REPO_URL, commit=commit)
-    with zipfile.ZipFile(ZIP_PATH, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(DIST_PATH.rglob('*')):
-            archive.write(path, Path(APP_NAME, path.relative_to(DIST_PATH)))
-        archive.write(ROOT / "LICENSE", f"{APP_NAME}/LICENSE.txt")
-        for name, version, license, source_url, texts in components:
-            notice += f"\n{name} {version}\n  ライセンス: {license}\n  ソース: {source_url}\n"
-            for path, text in texts.items():
-                archive.writestr(f"{APP_NAME}/licenses/{name}-{version}/{path}", text)
-        archive.writestr(f"{APP_NAME}/THIRD-PARTY-LICENSES.txt", notice.encode("utf-8-sig"))
-    print(f"Packed {len(components)} components into: {ZIP_PATH}")
+    notice = NOTICE.format(repo_url=REPO_URL, commit=commit, script=SCRIPT)
+    files: dict[str, Path | bytes] = {
+        f"{APP_NAME}/{path.relative_to(DIST_PATH).as_posix()}": path
+        for path in sorted(DIST_PATH.rglob('*'))
+    }
+    files[f"{APP_NAME}/LICENSE.txt"] = ROOT / "LICENSE"
+    for name, version, license, source_url, texts in components:
+        notice += f"\n{name} {version}\n  ライセンス: {license}\n  ソース: {source_url}\n"
+        # versions of Ubuntu's packages can have characters that Windows doesn't allow
+        folder = re.sub(r"[^\w.+-]", "_", f"{name}-{version}")
+        for path, text in texts.items():
+            files[f"{APP_NAME}/licenses/{folder}/{path}"] = text
+    files[f"{APP_NAME}/THIRD-PARTY-LICENSES.txt"] = notice.encode("utf-8-sig")
+    write_archive(files)
+    print(f"Packed {len(components)} components into: {ARCHIVE_PATH}")
     if not git("branch", "--remotes", "--contains", commit):
         print("NOTE: This commit isn't pushed yet - the link to the source code won't work.")
 
