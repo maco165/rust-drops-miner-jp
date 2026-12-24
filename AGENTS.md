@@ -17,7 +17,7 @@
 
 次のことは、内容を見せて、持ち主の承認を得てから行います。承認は 1 回ごとです。
 
-- push。push するのは `rust-jp` だけで、`master` は変えない
+- push。push するのは `rust-jp` と `kick` だけで、`master` は変えない。`kick` は Kick のタブを足した試験用で、`rust-jp` に取り込まない
 - Releases の公開、差し替え、削除
 - 自動ビルド (GitHub Actions) を使うこと
 - 通信先や、ライセンスの違う部品を足すこと

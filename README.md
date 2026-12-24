@@ -1,5 +1,13 @@
 # Rust Drops Miner JP
 
+> [!IMPORTANT]
+> **ここは、「Kick」のタブを足した試験用のブランチ (`kick`) です。本体の [`rust-jp`](https://github.com/maco165/rust-drops-miner-jp/tree/rust-jp) には取り込みません。**
+>
+> - **使うと、Kick のアカウントも停止されるおそれがあります。** [Kick の利用規約](https://kick.com/terms-of-service) は、自動化された仕組みでのアクセスを禁じています (2026-12-25 に確認)
+> - 下のボタンの exe 版に、Kick のタブは入っていません。[ソース版](docs/install.md#ソース版) を、`git clone -b kick https://github.com/maco165/rust-drops-miner-jp` で入れてください。Windows 専用です
+> - Kick のログインは、アプリのフォルダの中の `kick` に残ります。人に渡さないでください
+> - [安全性の確認](#安全性) をしたのは本体だけです。Kick の部分は、そのあとに足しました
+
 [![exe 版をダウンロード (Windows 用)](https://img.shields.io/badge/%E2%AC%87%20exe%20%E7%89%88%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Windows%20%E7%94%A8-2ea44f?style=for-the-badge)](https://github.com/maco165/rust-drops-miner-jp/releases/latest)
 
 入れ方は [導入手順](docs/install.md#exe-版) にあります。開く前に、下の注意を読んでください。
@@ -88,7 +96,7 @@ flowchart TD
 
 ## 安全性
 
-アプリが通信する相手は、Twitch と GitHub だけです。作者にデータを送ることはありません。
+アプリが通信する相手は、Twitch、Kick、GitHub だけです。作者にデータを送ることはありません。
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 400}}}%%
