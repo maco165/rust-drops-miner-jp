@@ -631,6 +631,9 @@ class LoginForm:
         else:
             user_str = "-"
         self._var.set(f"{status}\n{user_str}")
+        # there's nothing to press after logging in, so don't let it look like there is
+        name = "button" if user_id is None else "logged_in"
+        self._button.config(text=_("gui", "login", name))
 
 
 class _BaseVars(TypedDict):
