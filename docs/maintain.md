@@ -14,12 +14,26 @@
 GitHub は、コミットの文の「#番号」を Issue へのリンクにします。
 Fork では、それが元のリポジトリの同じ番号の Issue とつながり、そちらに知らせが載ることがあります。元の作者の迷惑になるので、番号は書きません。
 
+## フォルダの構成
+
+| 場所 | 中身 |
+|---|---|
+| 一番上 | 使う人が開くもの (`setup_env`、`run_dev`) と、入口の `main.py` |
+| `app` | 元のツールから引き継いだコード、画像、言語ファイル |
+| `jp` | この版で足したコード |
+| `tools` | exe 作り、部品の固定、取り込み状況 |
+| `requirements` | 固定した部品の一覧 |
+| `docs`、`tests` | 説明書、テスト |
+
+import の文は、元のツールのままです。`main.py` が `app` と `jp` の場所を Python に教えます。元のツールの更新は、引っ越した先のファイルに自動で入ります。
+設定、ログイン情報、記録は、今までどおり一番上のフォルダに保存されます。
+
 ## テスト
 
 初めてのときだけ、テストとビルドに使う部品を入れます。
 
 ```
-env\Scripts\python -m pip install --require-hashes -r requirements-dev.lock.txt
+env\Scripts\python -m pip install --require-hashes -r requirements\dev.lock.txt
 ```
 
 テストを動かします。
@@ -38,7 +52,7 @@ Twitch には通信しません。画面の部品を作るテストでは、短�
 2. 取り込んでいない更新を調べます
 
    ```
-   env\Scripts\python upstream_status.py
+   env\Scripts\python tools\upstream_status.py
    ```
 
 3. 変更の中身を読みます。ログイン、視聴の通信、Drops の受け取りの変更は、特によく読みます
@@ -50,12 +64,12 @@ Twitch には通信しません。画面の部品を作るテストでは、短�
    git merge FETCH_HEAD
    ```
 
-5. ぶつかった所を直します。この版で消したファイルが元で変わっていたら、消したままにします
+5. ぶつかった所を直します。この版で消したファイルが元で変わっていたら、消したままにします。元で新しく増えたファイルは一番上に入るので、`app` に移します
 6. [テスト](#テスト) を動かします
 7. [実機で確かめます](#実機で確かめること)
 8. もう一度 `upstream_status.py` を動かします。[upstream.md](upstream.md) が書き直されるので、コミットします。手では直しません
 
-元で新しい画面の文が増えると、日本語が無い所は英語で出ます。`lang/日本語.json` に足してください。
+元で新しい画面の文が増えると、日本語が無い所は英語で出ます。`app/lang/日本語.json` に足してください。
 
 ## 実機で確かめること
 
@@ -83,10 +97,10 @@ Twitch には通信しません。画面の部品を作るテストでは、短�
    ```
 
 3. [テスト](#テスト) を動かします
-4. 入っている版で、固定のファイル (名前が `.lock.txt` で終わる 3 つ) を作り直します
+4. 入っている版で、固定のファイル (`requirements` フォルダの 3 つ) を作り直します
 
    ```
-   env\Scripts\python lock.py
+   env\Scripts\python tools\lock.py
    ```
 
 5. `git diff` で、変わった部品と版を確かめます
@@ -95,33 +109,42 @@ Twitch には通信しません。画面の部品を作るテストでは、短�
 ## ビルドと zip
 
 1. 変更をすべてコミットします。残っていると zip は作れません
-2. `pack.bat` を開きます。exe を作り直してから、zip を作ります
+2. `tools` フォルダの `pack.bat` を開きます。exe を作り直してから、zip を作ります
 
 できるもの:
 
 - `dist\Rust Drops Miner JP\Rust Drops Miner JP.exe`
-- `dist\Rust-Drops-Miner-JP-v1.0.0.zip`。番号は `version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
+- `dist\Rust-Drops-Miner-JP-v1.0.0-windows.zip`。番号は `app/version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
 
-exe だけを作るときは `build.bat` を使います。
+exe だけを作るときは、`tools` フォルダの `build.bat` を使います。
 `dist` の中の exe は、そのまま使わないでください。次のビルドで、隣に保存された設定とログインごと消えるためです。使うときは、フォルダを別の場所に写します。
 `THIRD-PARTY-LICENSES.txt` には、元になったコミットへのリンクが入ります。そのコミットを push するまで、リンクは開けません。
 
 「No license found for」や「it's not known who made them」と出て止まったら、入れた部品のライセンスを確かめます。確かめずに配ってはいけません。
 
+### Linux 版
+
+Ubuntu 24.04 で、`setup_env.sh`、`tools/pack.sh` の順に動かします。`dist` に `tar.gz` ができます。
+作った Ubuntu より古い Linux では動きません。OS から入ったライブラリのライセンスは、`dpkg` で調べて入れます。
+
+### mac 版
+
+Mac の上でしか作れません。まだ作って確かめていません。
+
 ## 公開の手順
 
 push と公開は、持ち主の承認を得てから行います。[承認が要るもの](#公開の前に承認が要るもの) を見てください。
 
-1. `version.py` の `JP_VERSION` を上げます。`__version__` は元のツールの版なので、変えません
+1. `app/version.py` の `JP_VERSION` を上げます。`__version__` は元のツールの版なので、変えません
 2. [テスト](#テスト) を動かします
 3. コミットします
 4. 承認を得て、push します
-5. `pack.bat` で zip を作ります。exe には、`env` を作った Python がそのまま入ります。古い版には、公表された弱点が残っています。[python.org](https://www.python.org/downloads/) の最新の版で `env` を作り直してから作ります
+5. `tools` フォルダの `pack.bat` で zip を作ります。exe には、`env` を作った Python がそのまま入ります。古い版には、公表された弱点が残っています。[python.org](https://www.python.org/downloads/) の最新の版で `env` を作り直してから作ります
 6. zip を新しいフォルダに展開し、その exe を [実機で確かめます](#実機で確かめること)
 7. zip の SHA-256 を調べます
 
    ```
-   certutil -hashfile "dist\Rust-Drops-Miner-JP-v1.0.0.zip" SHA256
+   certutil -hashfile "dist\Rust-Drops-Miner-JP-v1.0.0-windows.zip" SHA256
    ```
 
 8. GitHub の Releases で下書きを作ります。タグは `v1.0.0` の形にし、zip を作ったコミットに付けます

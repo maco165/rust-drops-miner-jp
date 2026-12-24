@@ -65,7 +65,7 @@ SHA-256 は、ファイルの中身から計算する長い文字列です。中
 2. 次の文を、ファイルの場所と名前を自分のものに直して入力します
 
    ```powershell
-   Get-FileHash "$HOME\Downloads\Rust-Drops-Miner-JP-v1.0.0.zip" -Algorithm SHA256
+   Get-FileHash "$HOME\Downloads\Rust-Drops-Miner-JP-v1.0.0-windows.zip" -Algorithm SHA256
    ```
 
 3. 「Hash」に出た値を、Releases のページの値と比べます。大文字と小文字の違いは気にしなくてかまいません
