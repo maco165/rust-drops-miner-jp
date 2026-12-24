@@ -66,6 +66,8 @@ a = Analysis(
     pathex=CODE_PATHS,
     datas=datas,
     hiddenimports=hiddenimports,
+    # only for typing in a console, and it'd bring a GPL library along on Linux
+    excludes=["readline"],
 )
 
 # Exclude unneeded Linux libraries (supports globbing)
