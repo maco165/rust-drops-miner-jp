@@ -74,8 +74,7 @@ def fetch(root: Path, url: str) -> str:
 
 def is_unused(path: str) -> bool:
     return (
-        path.startswith("lang/") and path != "lang/日本語.json"
-        or path.startswith("appimage/")
+        path.startswith("appimage/")
         or path.endswith(".sh")  # Linux and macOS
         or path == ".github/FUNDING.yml"
     )

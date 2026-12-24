@@ -379,7 +379,7 @@ def test_upstream_missing_commits(repos, capsys):
         "Window | fix, No.12": upstream_status.SCREEN,
         "Japanese": upstream_status.SCREEN,
         "Unknown file": upstream_status.SCREEN,
-        "Translations": upstream_status.UNUSED,
+        "Translations": upstream_status.SCREEN,
         "Linux": upstream_status.UNUSED,
     }
     code, text = run_status(repos)
