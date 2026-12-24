@@ -302,8 +302,14 @@ def test_browser_with_a_window(server, browser, monkeypatch):
     # the login stays when it's closed, but not when it's deleted
     browser.close()
     assert browser._find_process() is None and browser.ready and not browser.is_receiving()
+    settings = browser._folder / "Default" / "Secure Preferences"
+    before = settings.read_bytes()
     browser.delete()
-    assert not browser.ready
+    assert not browser.ready and sorted(path.name for path in settings.parent.iterdir()) == [
+        "Preferences", "Secure Preferences"
+    ]
+    # the extension is in there, so it doesn't have to be added again
+    assert settings.read_bytes() == before
 
 
 def test_browser_closed_too_early(server, browser, monkeypatch):
@@ -328,6 +334,10 @@ def test_browser_reads_the_login(server, browser, monkeypatch):
     # the login of another website isn't the right one
     monkeypatch.setattr(kick_browser, "DOMAIN", "kick.com")
     assert browser.read_login() is None
+    # it's really gone after it was deleted, and the browser still works
+    monkeypatch.setattr(kick_browser, "DOMAIN", "127.0.0.1")
+    browser.delete()
+    assert browser.play(f"{server.url}/a", kick_browser.CORNER) is True and browser.read_login() is None
 
 
 def test_browser_is_never_left_behind(server, browser):

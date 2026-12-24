@@ -107,7 +107,7 @@ class Browser:
     @property
     def ready(self) -> bool:
         """The user has opened it to log in. Only Kick knows if they really did."""
-        return self._folder.is_dir()
+        return self._folder.joinpath("Default", "Network", "Cookies").is_file()
 
     def _find_process(self) -> int | None:
         # every browser of this kind has an invisible window that's named after its folder
@@ -292,13 +292,27 @@ class Browser:
             raise BrowserError("専用の Chrome が閉じません。手で閉じてから、もう一度試してください。")
 
     def delete(self) -> None:
-        """Together with the login"""
+        """
+        The login, together with everything else that websites have left behind. Only the settings of Chrome
+        stay, so that the user doesn't have to add the extension again.
+        """
         with self._lock:
             self.close()
             # it can take a moment to let go of its files
             for _ in range(20):
-                shutil.rmtree(self._folder, ignore_errors=True)
-                if not self._folder.exists():
+                left = [
+                    path for path in self._folder.joinpath("Default").glob('*')
+                    if path.name not in ("Preferences", "Secure Preferences")
+                ]
+                if not left:
                     return
+                for path in left:
+                    if path.is_dir():
+                        shutil.rmtree(path, ignore_errors=True)
+                    else:
+                        try:
+                            path.unlink()
+                        except OSError:
+                            pass
                 time.sleep(0.5)
         raise BrowserError(f"ログインを消せませんでした。{self._folder} のフォルダを消してください。")

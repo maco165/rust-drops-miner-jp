@@ -319,10 +319,9 @@ class KickTab:
 
     def sign_out(self) -> None:
         if messagebox.askokcancel(
-            TITLE, "専用の Chrome と、その中の Kick のログインを消します。", parent=self._root
+            TITLE, "専用の Chrome から、Kick のログインを消します。「Kick 160p」は残ります。", parent=self._root
         ):
             self._token = self._known_at = None
-            self._has_quality = False
             self._fetch(self._browser.delete, self._on_browser)
 
     def _on_browser(self, result: Exception | None) -> bool:
