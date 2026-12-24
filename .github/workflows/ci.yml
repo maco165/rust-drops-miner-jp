@@ -33,13 +33,13 @@ jobs:
         run: |
           call setup_env.bat < nul
           if errorlevel 1 exit /b 1
-          env\scripts\pip install --require-hashes -r requirements-dev.lock.txt
+          env\scripts\pip install --require-hashes -r requirements\dev.lock.txt
 
       - name: Run tests
         run: env\scripts\python -m pytest tests -q -p no:cacheprovider
 
       - name: Build and pack
-        run: call pack.bat --nopause
+        run: call tools\pack.bat --nopause
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

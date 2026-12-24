@@ -18,7 +18,8 @@ from urllib.request import urlopen
 from packaging.requirements import Requirement
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
+LOCKS_PATH = Path(ROOT, "requirements")
 PYTHON_VERSIONS = ["3.11", "3.12", "3.13", "3.14", "3.15"]
 SYSTEMS = {
     "win32": {"platform_system": "Windows", "os_name": "nt"},
@@ -126,9 +127,9 @@ def main() -> None:
         if (line := raw_line.partition('#')[0].strip())
     ]
     # these do the installing, and build grapheme, which has only its source code on PyPI
-    lock(["pip", "setuptools"], ROOT / "requirements-setup.lock.txt")
-    lock(runtime, ROOT / "requirements.lock.txt")
-    lock(["pyinstaller", "pytest"], ROOT / "requirements-dev.lock.txt")
+    lock(["pip", "setuptools"], LOCKS_PATH / "setup.lock.txt")
+    lock(runtime, LOCKS_PATH / "app.lock.txt")
+    lock(["pyinstaller", "pytest"], LOCKS_PATH / "dev.lock.txt")
 
 
 if __name__ == "__main__":

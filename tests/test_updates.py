@@ -251,7 +251,7 @@ def test_nothing_is_left_after_closing(monkeypatch, client):
 
     asyncio.run(main())
     # main.py can't be started here, but it has to be what does the above
-    source = Path(updates.__file__).with_name("main.py").read_text(encoding="utf8")
+    source = Path(sys.argv[0]).read_text(encoding="utf8")
     assert "update_task = asyncio.create_task(watch_releases(client))" in source
     assert "update_task.cancel()" in source.partition("finally:\n            if sys")[2]
 

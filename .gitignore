@@ -17,6 +17,8 @@ log.txt
 /dump.dat
 /lock.file
 settings.json
+/app/lang/English.json
+# left over from before the files were moved into folders
 /lang/English.json
 .DS_Store
 *.app

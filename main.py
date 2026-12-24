@@ -6,6 +6,11 @@ from multiprocessing import freeze_support
 
 if __name__ == "__main__":
     freeze_support()
+    import sys
+    if not hasattr(sys, "_MEIPASS"):
+        # 'app' comes from the original application, and 'jp' is what this build adds to it
+        from pathlib import Path
+        sys.path[:0] = [str(Path(__file__).resolve().with_name(name)) for name in ("app", "jp")]
     import unix
     unix.prepare()
     # start recording first, so that errors from the imports below are recorded too

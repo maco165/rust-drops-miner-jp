@@ -334,7 +334,7 @@ def test_errors_only(folder, tmp_path, monkeypatch, dark):
 @pytest.mark.parametrize("option, code", [("--version", 0), ("--unknown", 2)])
 def test_version_is_not_an_error(option, code):
     # main.py can't be imported, so take only the parser out of it
-    source = Path(gui.__file__).with_name("main.py").read_text("utf-8")
+    source = Path(sys.argv[0]).read_text("utf-8")
     node = next(
         n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ClassDef) and n.name == "Parser"
     )

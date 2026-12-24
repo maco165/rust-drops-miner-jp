@@ -5,9 +5,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+CODE_PATHS = [str(ROOT / name) for name in ("app", "jp", "tools")]
+sys.path[:0] = CODE_PATHS
+# for the tests that start another Python
+os.environ["PYTHONPATH"] = os.pathsep.join(CODE_PATHS)
 # constants.py derives every path from argv[0], so point it at the application
 sys.argv[0] = str(ROOT / "main.py")
-# pystray connects to the display as soon as it's imported on Linux
-if sys.platform == "linux":
-    os.environ.setdefault("PYSTRAY_BACKEND", "dummy")

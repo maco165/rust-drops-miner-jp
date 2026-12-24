@@ -54,7 +54,7 @@ def _resource_path(relative_path: Path | str) -> Path:
         meipass: str = getattr(sys, "_MEIPASS")
         base_path = Path(meipass)
     else:
-        base_path = WORKING_DIR
+        base_path = Path(__file__).resolve().parent
     return base_path.joinpath(relative_path)
 
 
@@ -92,7 +92,7 @@ else:
     # NOTE: if the EXE is found through PATH, sys.argv[0] is just its name, without the folder
     SELF_PATH = Path(sys.executable if IS_PACKAGED else sys.argv[0]).resolve()
     if SELF_PATH.stem == "pyinstaller" or SELF_PATH.name == "gui.py":
-        SELF_PATH = Path(__file__).with_name("main.py").resolve()
+        SELF_PATH = Path(__file__).resolve().parent.with_name("main.py")
 WORKING_DIR = SELF_PATH.parent
 if IS_PACKAGED and sys.platform == "darwin":
     WORKING_DIR = data_folder()

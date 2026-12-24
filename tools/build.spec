@@ -8,13 +8,14 @@ from collections import abc
 from traceback import format_exc
 from typing import TypeAlias, TYPE_CHECKING
 
-SELF_PATH = str(Path(".").resolve())
-if SELF_PATH not in sys.path:
-    sys.path.insert(0, SELF_PATH)
+# PyInstaller defines the first one
+ROOT = Path(SPECPATH).resolve().parent  # type: ignore[name-defined]  # noqa: F821
+CODE_PATHS = [str(ROOT / name) for name in ("app", "jp")]
+sys.path[:0] = CODE_PATHS
 
 from unix import APP_ID
 from version import JP_VERSION
-from constants import WORKING_DIR, DEFAULT_LANG
+from constants import DEFAULT_LANG
 
 if TYPE_CHECKING:
     from PyInstaller.building.splash import Splash
@@ -38,13 +39,13 @@ app_name: str = "Rust Drops Miner JP"
 # (source_path, dest_path, required)
 to_add: list[tuple[Path, str, bool]] = [
     # icon files
-    (Path("icons/pickaxe.ico"), "./icons", True),
-    (Path("icons/active.ico"), "./icons", True),
-    (Path("icons/idle.ico"), "./icons", True),
-    (Path("icons/error.ico"), "./icons", True),
-    (Path("icons/maint.ico"), "./icons", True),
+    (ROOT / "app" / "icons" / "pickaxe.ico", "./icons", True),
+    (ROOT / "app" / "icons" / "active.ico", "./icons", True),
+    (ROOT / "app" / "icons" / "idle.ico", "./icons", True),
+    (ROOT / "app" / "icons" / "error.ico", "./icons", True),
+    (ROOT / "app" / "icons" / "maint.ico", "./icons", True),
 ]
-for lang_filepath in WORKING_DIR.joinpath("lang").glob("*.json"):
+for lang_filepath in ROOT.joinpath("app", "lang").glob("*.json"):
     if lang_filepath.stem != DEFAULT_LANG:
         to_add.append((lang_filepath, "lang", True))
 
@@ -61,7 +62,8 @@ hiddenimports: list[str] = [
 ]
 
 a = Analysis(
-    ["main.py"],
+    [str(ROOT / "main.py")],
+    pathex=CODE_PATHS,
     datas=datas,
     hiddenimports=hiddenimports,
 )
@@ -94,7 +96,7 @@ try:
         console=console,
         optimize=optimize,
         exclude_binaries=one_dir,
-        icon="icons/pickaxe.ico",
+        icon=str(ROOT / "app" / "icons" / "pickaxe.ico"),
     )
 except PermissionError as exc:
     exc_text: str = format_exc()
@@ -115,7 +117,7 @@ if sys.platform == "darwin":
     app = BUNDLE(
         source,
         name=f'{app_name}.app',
-        icon="icons/pickaxe.ico",
+        icon=str(ROOT / "app" / "icons" / "pickaxe.ico"),
         bundle_identifier=APP_ID,
         version=JP_VERSION,
     )

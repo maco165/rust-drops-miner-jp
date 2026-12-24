@@ -60,8 +60,8 @@ def calls(folder: Path) -> list:
 def test_setup_checks_every_hash(folder):
     assert run(folder, "setup_env.bat") == 0
     assert [(args[0], args[-2:], "--require-hashes" in args) for args, _ in calls(folder)] == [
-        ("install", ["-r", str(folder / "requirements-setup.lock.txt")], True),
-        ("install", ["-r", str(folder / "requirements.lock.txt")], True),
+        ("install", ["-r", str(folder / "requirements" / "setup.lock.txt")], True),
+        ("install", ["-r", str(folder / "requirements" / "app.lock.txt")], True),
     ]
     # building something would download the newest setuptools otherwise
     assert "--no-build-isolation" in calls(folder)[1][0]

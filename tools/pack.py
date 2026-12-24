@@ -16,13 +16,15 @@ from importlib import metadata
 from os.path import normcase
 from typing import Any, TYPE_CHECKING
 
-from version import JP_VERSION
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "app"))
+
+from version import JP_VERSION  # noqa: E402
 
 if TYPE_CHECKING:
     from collections import abc
 
 
-ROOT = Path(__file__).resolve().parent
 APP_NAME = "Rust Drops Miner JP"
 REPO_URL = "https://github.com/maco165/rust-drops-miner-jp"
 DIST_PATH = Path(ROOT, "dist", APP_NAME)
@@ -32,7 +34,7 @@ ZIP_PATH = Path(ROOT, "dist", f"{APP_NAME.replace(' ', '-')}-v{JP_VERSION}.zip")
 COLLECT_PATH = Path(ROOT, "build", "build", "COLLECT-00.toc")
 TOC_PATHS = [COLLECT_PATH, *(COLLECT_PATH.with_name(f"{name}-00.toc") for name in ("PKG", "PYZ"))]
 # Texts for the packages that don't come with their license
-EXTRA_LICENSES_PATH = Path(ROOT, "licenses")
+EXTRA_LICENSES_PATH = Path(ROOT, "tools", "licenses")
 # Packages that have no source code available on PyPI
 SOURCE_URLS = {
     "pystray": "https://github.com/moses-palmer/pystray/tree/v{version}",
@@ -57,7 +59,7 @@ exe と _internal フォルダには、下の一覧の部品が入っていま�
 
 {repo_url}/tree/{commit}
 
-setup_env.bat と build.bat を順に実行すると、一覧の版の部品で exe を作り直せます。部品を、手を加えた版に替えて作ることもできます。
+setup_env.bat と tools の build.bat を順に実行すると、一覧の版の部品で exe を作り直せます。部品を、手を加えた版に替えて作ることもできます。
 
 
 ■ 同梱している部品

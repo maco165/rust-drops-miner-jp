@@ -1,8 +1,7 @@
 @echo off
 
-REM Get the directory path of the script
-set "dirpath=%~dp0"
-if "%dirpath:~-1%" == "\" set "dirpath=%dirpath:~0,-1%"
+REM Get the path of the folder that this one is in
+for %%I in ("%~dp0..") do set "dirpath=%%~fI"
 
 REM Check if the virtual environment exists
 if not exist "%dirpath%\env" (
@@ -16,7 +15,7 @@ if not exist "%dirpath%\env" (
 REM Check if PyInstaller is installed in the virtual environment
 if not exist "%dirpath%\env\scripts\pyinstaller.exe" (
     echo Installing PyInstaller...
-    "%dirpath%\env\scripts\pip" install --require-hashes -r "%dirpath%\requirements-dev.lock.txt"
+    "%dirpath%\env\scripts\pip" install --require-hashes -r "%dirpath%\requirements\dev.lock.txt"
     if errorlevel 1 (
         echo:
         echo Failed to install PyInstaller.
@@ -44,7 +43,7 @@ set "PATH=%SystemRoot%\System32;%SystemRoot%"
 
 REM Run PyInstaller with the specified build spec file
 echo Building...
-"%dirpath%\env\scripts\pyinstaller" --noconfirm "%dirpath%\build.spec"
+"%dirpath%\env\scripts\pyinstaller" --noconfirm --distpath "%dirpath%\dist" --workpath "%dirpath%\build" "%dirpath%\tools\build.spec"
 if errorlevel 1 (
     echo:
     echo PyInstaller build failed.

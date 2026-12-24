@@ -1,6 +1,6 @@
 """
 Development tool: lists the changes of the original application that aren't in this build yet.
-Only reads from the original repository. Usage: python upstream_status.py
+Only reads from the original repository. Usage: python tools/upstream_status.py
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from datetime import date
 from typing import NamedTuple
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 UPSTREAM_URL = "https://github.com/DevilXD/TwitchDropsMiner"
 URGENT, SCREEN, UNUSED = CATEGORIES = (
     "急ぎ (Twitch との通信)",
@@ -143,7 +143,7 @@ def to_markdown(status: Status, today: date) -> str:
         "# 元のツールの取り込み状況",
         '',
         f"[元のツール (DevilXD 版)]({UPSTREAM_URL}) の変更を、この版にどこまで取り込んだかの記録です。",
-        "`python upstream_status.py` が書き出します。手で直さないでください。",
+        "`python tools/upstream_status.py` が書き出します。手で直さないでください。",
         '',
         f"- 確認した日：{today.isoformat()}",
         f"- 取り込み済みの最後のコミット：[{last.sha[:7]}]({last.link})"
