@@ -191,10 +191,18 @@ def _serialize(obj: Any) -> Any:
     }
 
 
+def _load_url(url: str) -> URL:
+    try:
+        return URL(url)
+    except ValueError:
+        # the original message can include a part of the proxy password
+        raise ValueError("Invalid URL") from None
+
+
 _MISSING = object()
 SERIALIZE_ENV: dict[str, Callable[[Any], object]] = {
     "set": set,
-    "URL": URL,
+    "URL": _load_url,
     "PriorityMode": PriorityMode,
     "datetime": lambda d: datetime.fromtimestamp(d, timezone.utc),
 }
@@ -273,6 +281,10 @@ def json_save(path: Path, contents: Mapping[Any, Any], *, sort: bool = False) ->
 
 def webopen(url: URL | str):
     url_str = str(url)
+    if sys.platform == "win32" and not re.match(r"https?://\w", url_str, re.IGNORECASE):
+        # Windows would open files and start programs too, and some of the links come from Twitch
+        logger.error("Web ページではないリンクなので、開きませんでした。")
+        return
     if IS_PACKAGED and sys.platform == "linux":
         # https://pyinstaller.org/en/stable/
         # runtime-information.html#ld-library-path-libpath-considerations

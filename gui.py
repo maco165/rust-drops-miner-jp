@@ -1170,6 +1170,12 @@ class TrayIcon:
             return text
         return text[:-min(by_len + 3, text_len - min_len)] + "..."
 
+    @staticmethod
+    def _fit(text: str, max_len: int) -> str:
+        # NOTE: longer texts are an error, and Windows counts some characters, like emoji, as two
+        data = text.encode("utf-16-le", "surrogatepass")[:max_len * 2]
+        return data.decode("utf-16-le", "ignore")
+
     def get_title(self, drop: TimedDrop | None) -> str:
         if drop is None:
             return self.TITLE
@@ -1193,7 +1199,7 @@ class TrayIcon:
             missing_len = len(''.join(title_parts)) - max_len
         if missing_len > 0:
             raise MinerException(f"Title couldn't be shortened: {''.join(title_parts)}")
-        return ''.join(title_parts)
+        return self._fit(''.join(title_parts), max_len)
 
     def _start(self):
         loop = asyncio.get_running_loop()
@@ -1252,7 +1258,7 @@ class TrayIcon:
             icon = self.icon  # nonlocal scope bind
 
             async def notifier():
-                icon.notify(message, title)
+                icon.notify(self._fit(message, 255), title and self._fit(title, 63))
                 await asyncio.sleep(duration)
                 icon.remove_notification()
 
@@ -1605,8 +1611,12 @@ class InventoryOverview:
 def proxy_validate(entry: PlaceholderEntry, settings: Settings) -> bool:
     raw_url = entry.get().strip()
     entry.replace(raw_url)
-    url = URL(raw_url)
-    valid = url.host is not None and url.port is not None
+    try:
+        url = URL(raw_url)
+        valid = url.host is not None and url.port is not None
+    except ValueError:
+        # NOTE: don't let this one out, because its message can include a part of the password
+        valid = False
     if not valid:
         entry.clear()
         url = URL()

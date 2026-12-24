@@ -31,6 +31,8 @@ class ExpiringHash(TypedDict):
 
 Hashes = Dict[URLType, ExpiringHash]
 default_database: Hashes = {}
+# what Twitch uses - some of the other ones, like EPS, start another program to read them
+IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
 
 
 class ImageCache:
@@ -111,7 +113,12 @@ class ImageCache:
                 try:
                     async with self._twitch.request("GET", url) as response:
                         if response.status != 404:
-                            image = Image_module.open(io.BytesIO(await response.read()))
+                            loaded = Image_module.open(
+                                io.BytesIO(await response.read()), formats=IMAGE_FORMATS
+                            )
+                            loaded.load()  # same as above
+                            # the cache uses PNG files, and these can't store CMYK
+                            image = loaded.convert("RGB") if loaded.mode == "CMYK" else loaded
                 except Exception:
                     pass
                 if image is None:

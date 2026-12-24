@@ -1,6 +1,7 @@
 """
 Keeps the saved login unreadable to anyone but the Windows user who made it.
 Other systems keep using the file format of aiohttp.
+Also removes the login that's left behind by the browser.
 """
 from __future__ import annotations
 
@@ -8,6 +9,8 @@ import os
 import sys
 import json
 import time
+import shutil
+import asyncio
 import logging
 from pathlib import Path
 from http.cookies import Morsel
@@ -36,6 +39,9 @@ MAX_TIME = 32535215999
 # other applications, like an antivirus, can keep the file open for a moment
 ATTEMPTS = 5
 ATTEMPT_DELAY = 0.1  # seconds
+# the browser can take a moment to let go of its files
+PROFILE_ATTEMPTS = 10
+PROFILE_DELAY = 0.5  # seconds
 
 
 def _dump(jar: CookieJar) -> bytes:
@@ -156,3 +162,20 @@ def load_cookies(jar: CookieJar, path: Path) -> None:
     except Exception as exc:
         # the login itself is fine, and saving is going to be tried again on exit
         logger.error(f"ログイン情報を暗号化して保存できませんでした ({type(exc).__name__})")
+
+
+async def remove_browser_profile(folder: str) -> str | None:
+    """
+    The browser's temporary folder is still logged in to Twitch. The browser library tries
+    to delete it, but doesn't tell if that fails. Returns a message for the user in such case.
+    """
+    for _ in range(PROFILE_ATTEMPTS):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder):
+            return None
+        await asyncio.sleep(PROFILE_DELAY)
+    return (
+        "ログインに使ったブラウザの一時フォルダを消せませんでした。ログインした状態が残っています。"
+        "エクスプローラーの場所の欄に %TEMP% と入力して開き、"
+        f"{os.path.basename(folder)} を消してください。"
+    )

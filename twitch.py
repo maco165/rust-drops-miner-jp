@@ -19,7 +19,7 @@ from yarl import URL
 from translate import _
 from gui import GUIManager
 from channel import Channel
-from cookie_store import load_cookies, save_cookies
+from cookie_store import load_cookies, save_cookies, remove_browser_profile
 from websocket import WebsocketPool
 from inventory import DropsCampaign
 from exceptions import (
@@ -195,7 +195,12 @@ class _AuthState:
                 gui_print(_("login", "browser", "not_found"), error=True)
             finally:
                 if browser is not None:
-                    await browser.stop()
+                    try:
+                        await browser.stop()
+                    finally:
+                        message = await remove_browser_profile(browser.config.user_data_dir)
+                        if message is not None:
+                            gui_print(message, error=True)
                     browser = None
             await coro_unless_closed(login_form.wait_for_login_press())
 
