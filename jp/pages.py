@@ -9,6 +9,7 @@ import asyncio
 import tkinter as tk
 from tkinter import ttk
 from functools import partial
+from contextlib import suppress
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -20,7 +21,9 @@ import shortcut
 from translate import _
 from constants import State
 from version import JP_VERSION, __version__
-from texts import CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_SIGN_OUT
+from texts import (
+    CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_SIGN_OUT, TWITCH_SIGN_OUT_PROBLEM
+)
 from widgets import GAP, Account, LongLabel, Scroll, Section, Segments, ShortLabel, on_wheel, set_shown
 
 if TYPE_CHECKING:
@@ -37,6 +40,7 @@ MAX_NAMES = 5
 SETTINGS_WIDTH = 760
 AUTOSTART_WAYS = "しない", "窓を開く", "トレイに入れる"
 RELOAD_DELAY = 1000  # ms
+REVOKE_TIME = 15  # seconds
 PROXY_TEXT = "会社や学校などで要るときだけ入れます。変えると、Twitch につなぎ直します。"
 PROXY_PROBLEM = "形が違うので、変えていません。「http://アドレス:ポート」の形で入れてください。"
 PROJECT_URL = "https://github.com/maco165/rust-drops-miner-jp"
@@ -555,3 +559,18 @@ class About(gui.HelpTab):
                 # it leads to somewhere else, so that's behind the name
                 button.config(compound="right", padding=(16, 0, 10, 0))
                 option.put(button, column)
+
+    async def _invalidate_token(self) -> None:
+        client, auth_state, revoked = self._twitch, self._twitch._auth_state, False
+        # it'd keep on trying for as long as there's no connection
+        with suppress(asyncio.TimeoutError):
+            async with asyncio.timeout(REVOKE_TIME):
+                async with client.request("POST", "https://id.twitch.tv/oauth2/revoke", data={
+                    "client_id": client._client_type.CLIENT_ID, "token": auth_state.access_token
+                }) as response:
+                    revoked = response.status == 200
+        # the user wants it to be gone from this computer, no matter what Twitch says
+        auth_state.invalidate(delete_cookies=True)
+        if not revoked:
+            client.print(TWITCH_SIGN_OUT_PROBLEM, error=True)
+        client.change_state(State.RESTART)

@@ -10,6 +10,7 @@ import logging
 import tkinter as tk
 from collections import abc
 from pathlib import Path
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from tkinter.font import Font
@@ -1029,6 +1030,39 @@ def test_icon_for_the_desktop(run, monkeypatch):
         monkeypatch.setattr(shortcut, "create", fail)
         button.invoke()
         assert option.text.text == "作れませんでした (PermissionError)。"
+
+    run(check)
+
+
+def test_signing_out_of_twitch(run, monkeypatch):
+    import pages
+    asked: list[tuple[str, str]] = []
+    status: int | None = None
+
+    @asynccontextmanager
+    async def request(method: str, url: str, *, data: dict[str, str]):
+        asked.append((url, data["token"]))
+        if status is None:
+            # there's no connection, and it keeps on trying
+            await asyncio.sleep(60)
+        yield SimpleNamespace(status=status)
+
+    async def check(manager: gui.GUIManager) -> None:
+        nonlocal status
+        client = manager._twitch
+        client._auth_state.access_token = "made-up"
+        client.request = request
+        for status, problems in ((200, 0), (400, 1), (None, 1)):
+            monkeypatch.setattr(pages, "REVOKE_TIME", 5 if status else 0.05)
+            for mock in (client._auth_state.invalidate, client.print, client.change_state):
+                mock.reset_mock()
+            await manager.help._invalidate_token()
+            # it's always gone from this computer
+            client._auth_state.invalidate.assert_called_once_with(delete_cookies=True)
+            client.change_state.assert_called_once_with(State.RESTART)
+            assert client.print.call_count == problems
+        assert "取り消せませんでした" in client.print.call_args.args[0]
+        assert set(asked) == {("https://id.twitch.tv/oauth2/revoke", "made-up")}
 
     run(check)
 
