@@ -153,3 +153,26 @@ def test_proxy_can_be_corrected_while_it_keeps_trying():
 
     asyncio.run(main())
     assert used == [wrong, right, None, None, wrong]
+
+
+def test_every_connection_uses_the_current_proxy(monkeypatch):
+    settings, used = SimpleNamespace(proxy=URL("http://wrong:1")), []
+
+    def ws_connect(url, *, proxy):
+        used.append(proxy)
+        if len(used) == 3:
+            raise Stop
+        settings.proxy = URL("http://right:2") if len(used) == 1 else URL()
+        raise aiohttp.ClientConnectionError
+
+    monkeypatch.setattr(websocket.asyncio, "sleep", AsyncMock())
+    socket = make_websocket(SimpleNamespace(ws_connect=ws_connect))
+    socket._twitch.settings = settings
+
+    async def main() -> None:
+        async for _socket in socket._backoff_connect("wss://example.com", maximum=MAXIMUM):
+            pass
+
+    with pytest.raises(Stop):
+        asyncio.run(main())
+    assert used == [URL("http://wrong:1"), URL("http://right:2"), None]
