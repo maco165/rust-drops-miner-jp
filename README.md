@@ -101,7 +101,7 @@ AI による確認なので、安全を保証するものではありません�
 | この版 | Kick と新しい画面を足した試験版です (`kick` ブランチ)。Twitch だけの本体 (`rust-jp`) には取り込みません |
 | Twitch | 使えます。実際のアカウントで、ログイン、視聴、Rust の Drops の受け取り、起動し直したときのログインの引き継ぎを確かめました (2026-12-24) |
 | Kick | 使えます。Windows だけです。実際のアカウントで、ログイン、視聴、進み具合、受け取りのページが開くことを確かめました (2026-12-25)。新しい画面での視聴は、まだ確かめていません |
-| 入れ方 | [Kick 入りの exe 版](https://github.com/maco165/rust-drops-miner-jp/releases/tag/v1.0.0-kick) (1.0.1) とソース版です。名前に「Kick」が無い zip は本体です |
+| 入れ方 | [Kick 入りの exe 版](https://github.com/maco165/rust-drops-miner-jp/releases/tag/v1.0.0-kick) (1.0.2) とソース版です。名前に「Kick」が無い zip は本体です |
 | 確かめた環境 | Windows 11。ソース版は Python 3.11 で確かめました |
 | Linux と mac | Twitch だけの [試作](docs/install.md#linux-と-mac) です。Linux は起動とログインのページまで確かめました。mac では動かしていません |
 

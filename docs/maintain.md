@@ -125,7 +125,7 @@ Windows で使わない部品 (`cryptography`、`secretstorage`、`pyobjc` な�
 できるもの:
 
 - `dist\Rust Drops Miner JP\Rust Drops Miner JP.exe`
-- `dist\Rust-Drops-Miner-JP-Kick-v1.0.1-windows.zip`。番号は `app/version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
+- `dist\Rust-Drops-Miner-JP-Kick-v1.0.2-windows.zip`。番号は `app/version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
 
 exe だけを作るときは、`tools` フォルダの `build.bat` を使います。
 `dist` の中の exe は、そのまま使わないでください。次のビルドで、隣に保存された設定とログインごと消えるためです。使うときは、フォルダを別の場所に写します。
@@ -162,7 +162,7 @@ push と公開は、持ち主の承認を得てから行います。[承認が�
 7. zip の SHA-256 を調べます
 
    ```
-   certutil -hashfile "dist\Rust-Drops-Miner-JP-Kick-v1.0.1-windows.zip" SHA256
+   certutil -hashfile "dist\Rust-Drops-Miner-JP-Kick-v1.0.2-windows.zip" SHA256
    ```
 
 8. GitHub の Releases で、Kick 入りの版のページ (`v1.0.0-kick`) を、鉛筆のボタンで編集します。版ごとにページを増やさず、同じページの zip と文章を替えます。アプリのお知らせは、zip の名前の番号を見ます
