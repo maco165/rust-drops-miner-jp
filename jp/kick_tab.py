@@ -174,9 +174,9 @@ class KickTab:
         self._help.lift()
         self._login_lamp, self._stream_lamp = Lamp(footer, 0), Lamp(footer, 1)
         self._make_options(options)
-        # what to say about the campaigns, when there's nothing else
-        self._remark = ''
         self._loading = True
+        # why the campaigns couldn't be read
+        self._load_problem = ''
         self._say('')
         self._refresh()
 
@@ -335,7 +335,7 @@ class KickTab:
 
     def _say(self, text: str) -> None:
         self.message = text
-        self._card.say(text or self._remark)
+        self._card.say(text or self._get_remark())
 
     # the campaigns
 
@@ -350,8 +350,8 @@ class KickTab:
             self._next_load = self._ticks + CHECK_INTERVAL
             code = result.code if isinstance(result, HTTPError) else type(result).__name__
             logger.warning(f"Kick: the campaigns couldn't be read ({code})")
-            self._remark = f"キャンペーンを読み取れませんでした ({code})。5 分後に調べ直します。"
-            self._say(self.message)
+            self._load_problem = f"キャンペーンを読み取れませんでした ({code})。5 分後に調べ直します。"
+            self._refresh()
         else:
             self.show(result)
 
@@ -359,8 +359,7 @@ class KickTab:
         changed = {campaign.id for campaign in campaigns} != {campaign.id for campaign in self._campaigns}
         self._campaigns = campaigns
         self._loading = False
-        self._remark = '' if campaigns else NO_CAMPAIGNS.format("Kick")
-        self._say(self.message)
+        self._load_problem = ''
         if changed:
             # only Kick knows if these have been claimed already
             self._announced = self._find_ready()
@@ -378,7 +377,7 @@ class KickTab:
     def _find_unfinished(self) -> list[Campaign]:
         return [
             campaign for campaign in self._find_active()
-            if (
+            if not self._is_claimed(campaign) and (
                 campaign.id not in self._done if self._known_at is not None
                 else self._seconds(campaign) < campaign.seconds + EXTRA_TIME
             )
@@ -392,11 +391,12 @@ class KickTab:
             and reward.seconds not in self._state.claimed.get(campaign.id, ())
         }
 
+    def _is_claimed(self, campaign: Campaign) -> bool:
+        claimed = self._state.claimed.get(campaign.id, ())
+        return all(reward.seconds in claimed for reward in campaign.rewards)
+
     def _has_unclaimed(self) -> bool:
-        return any(
-            reward.seconds not in self._state.claimed.get(campaign.id, ())
-            for campaign in self._find_active() for reward in campaign.rewards
-        )
+        return not all(map(self._is_claimed, self._find_active()))
 
     def _open_claim_page(self) -> None:
         """Once for every reward, and not in the middle of a game."""
@@ -543,21 +543,17 @@ class KickTab:
                 if progress.seconds >= campaign.seconds:
                     self._done.add(campaign.id)
             self._save()
-        if self.message in (ALL_WATCHED, PAGE_OPENED) and not self._find_ready():
+        if self.message == PAGE_OPENED and not self._find_ready():
             # the user has done that in the meantime
-            self._say('' if self._has_unclaimed() else ALL_CLAIMED)
+            self._say('')
         if self._chooser is not None:
             if not self._find_unfinished():
-                self._finish()
+                self.stop()
             elif self._preparing:
                 self._preparing = False
                 self._say("配信を探しています...")
                 self._check_streams()
         self._refresh()
-
-    def _finish(self) -> None:
-        self.stop()
-        self._say(ALL_WATCHED if self._has_unclaimed() else ALL_CLAIMED)
 
     # the streams
 
@@ -709,7 +705,7 @@ class KickTab:
         self._open_claim_page()
         if self._chooser is not None and not self._preparing:
             if not self._find_unfinished():
-                self._finish()
+                self.stop()
             elif self._ticks >= self._next_check:
                 self._check_streams()
         self._refresh()
@@ -732,6 +728,7 @@ class KickTab:
             if channel is None or campaign.counts(channel)
         ), None) or next(iter(self._find_active()), None)
         self._show_channel(channel)
+        self._card.say(self.message or self._get_remark())
         self._show_numbers(shown)
         rows = self._make_rows(shown)
         # what's waiting for the user matters the most, and after that, what's next
@@ -740,6 +737,16 @@ class KickTab:
         self._wanted.show([self._make_wanted_row(item) for item in self._state.wanted])
         self._show_inventory(self._make_inventory())
         self._update_buttons()
+
+    def _get_remark(self) -> str:
+        """About the campaigns, for when there's nothing else to say"""
+        if self._load_problem or self._loading:
+            return self._load_problem
+        elif not self._campaigns:
+            return NO_CAMPAIGNS.format("Kick")
+        elif self._chooser is None and self._find_active() and not self._find_unfinished():
+            return ALL_WATCHED if self._has_unclaimed() else ALL_CLAIMED
+        return ''
 
     def _show_channel(self, channel: str | None) -> None:
         if channel is not None and self._playing:
@@ -769,11 +776,16 @@ class KickTab:
             seconds, total = self._seconds(campaign), campaign.seconds
             reward = next((reward for reward in campaign.rewards if reward.seconds > seconds), None)
             share = min(seconds / total, 1)
+            if self._known_at is not None:
+                source = f"{self._known_at:%H:%M} に Kick の値に合わせました"
+            else:
+                # Kick has said that before, if all of them are claimed
+                source = "目安です" if self._has_unclaimed() else ''
             self._card.show_numbers(
                 reward.name if reward is not None else FINISHED,
                 self._get_left(reward.seconds if reward is not None else 0, seconds), share,
                 f"{duration(seconds)} / {duration(total)}",
-                f"{self._known_at:%H:%M} に Kick の値に合わせました" if self._known_at is not None else "目安です",
+                source,
             )
             percentage = f"{share:.0%}"
         self._show_state(percentage, bool(self._find_ready()))

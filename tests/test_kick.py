@@ -490,7 +490,7 @@ class App:
 
     @property
     def message(self):
-        return self.tab.message
+        return self.tab._card.message
 
     @property
     def watching(self):
@@ -586,6 +586,10 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     app.open()
     app.pass_time(700)
     assert app.did_now() == ["campaigns"] and all(state.startswith("受け取り済み") for state in app.states)
+    # it says the same as before, even though it hasn't asked Kick this time
+    assert app.watching == "アイドル" and "全部受け取りました" in app.message
+    assert app.tab._card.title.text == "全部見終わりました" and not app.tab._card.detail.cget("text")
+    assert app.lamps == ["Kick ログイン保存済み", "配信は開いていません"]
     app.close()
     # the login isn't written down anywhere
     assert "secret" not in caplog.text and "opening a (hidden)" in caplog.text
