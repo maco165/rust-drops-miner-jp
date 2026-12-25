@@ -941,7 +941,7 @@ def test_settings_work_right_away(run, monkeypatch):
         client.change_state.reset_mock()
         # everything has to be connected again for a proxy, but only for another one
         entry = manager.settings._proxy
-        for text, expected in (("localhost:8080", 1), ("localhost:8080", 1), ('', 2), ("::", 2)):
+        for text, expected in (("localhost:8080", 1), ("localhost:8080", 1), ("::", 1), ('', 2), ("::", 2), ('', 2)):
             entry.focus_force()
             settle(root)
             entry.delete(0, "end")
@@ -949,6 +949,11 @@ def test_settings_work_right_away(run, monkeypatch):
             root.focus_force()
             settle(root)
             assert client.change_state.call_count == expected, text
+            # a typo doesn't change anything, and can be corrected
+            option = manager.settings._proxy_option.text.text
+            assert option == (pages.PROXY_PROBLEM if text == "::" else pages.PROXY_TEXT)
+            assert entry.get() == (f"http://{text}" if text else '')
+            assert str(client.settings.proxy) == ("http://localhost:8080" if expected == 1 else '')
         assert all(call.args == (State.RESTART,) for call in client.change_state.call_args_list)
         assert not client.settings.proxy
         # and nothing says that it has to be started again

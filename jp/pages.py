@@ -3,6 +3,7 @@ The pages for the inventory and for the settings. Like in window.py, the classes
 """
 from __future__ import annotations
 
+import re
 import sys
 import asyncio
 import tkinter as tk
@@ -11,6 +12,7 @@ from functools import partial
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from yarl import URL
 from PIL.ImageTk import PhotoImage
 
 import gui
@@ -35,7 +37,18 @@ MAX_NAMES = 5
 SETTINGS_WIDTH = 760
 AUTOSTART_WAYS = "しない", "窓を開く", "トレイに入れる"
 RELOAD_DELAY = 1000  # ms
+PROXY_TEXT = "会社や学校などで要るときだけ入れます。変えると、Twitch につなぎ直します。"
+PROXY_PROBLEM = "形が違うので、変えていません。「http://アドレス:ポート」の形で入れてください。"
 PROJECT_URL = "https://github.com/maco165/rust-drops-miner-jp"
+
+
+def _is_proxy(text: str) -> bool:
+    """The same as what's asked for when it's saved"""
+    try:
+        url = URL(text)
+        return url.host is not None and url.port is not None
+    except ValueError:
+        return False
 
 
 class ScrollPage(tk.Canvas):
@@ -439,7 +452,7 @@ class SettingsPage(gui.SettingsPanel):
         section = Section(everything, _("gui", "settings", "advanced", "name"))
         option = section.add(_("gui", "settings", "reload"), "キャンペーンと配信を、すぐに調べ直します。")
         option.put(look.button(option, "Plate", _("gui", "settings", "reload"), command=self._reload))
-        option = section.add("プロキシ", "会社や学校などで要るときだけ入れます。変えると、Twitch につなぎ直します。")
+        option = self._proxy_option = section.add("プロキシ", PROXY_TEXT)
         # the original one has written its own placeholder into the variable that it was given
         self._vars["proxy"] = tk.StringVar(option, str(self._settings.proxy))
         self._proxy = option.put(gui.PlaceholderEntry(
@@ -479,7 +492,13 @@ class SettingsPage(gui.SettingsPanel):
             self._reload_timer = self._proxy.after(RELOAD_DELAY, self._reload_twitch)
 
     def _apply_proxy(self) -> bool:
-        before = self._settings.proxy
+        before, text = self._settings.proxy, self._proxy.get().strip()
+        # the beginning is filled in by itself, so that's the same as nothing
+        if not _is_proxy(text) and re.fullmatch(r"(?:https?://)?", text) is None:
+            # a typo mustn't end up in connections without a proxy, so nothing changes until it's corrected
+            self._proxy_option.set(PROXY_PROBLEM)
+            return False
+        self._proxy_option.set(PROXY_TEXT)
         valid = gui.proxy_validate(self._proxy, self._settings)
         if self._settings.proxy != before:
             # what's connected already still goes through the old one

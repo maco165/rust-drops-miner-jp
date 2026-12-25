@@ -10,9 +10,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
+from yarl import URL
 from aiohttp import web
 
 import websocket
+from twitch import Twitch
 
 MAXIMUM = 3 * 60  # same as the application uses
 
@@ -120,3 +122,34 @@ def test_real_connections():
         await runner.cleanup()
 
     asyncio.run(main())
+
+
+def test_proxy_can_be_corrected_while_it_keeps_trying():
+    wrong, right = URL("http://wrong:1"), URL("http://right:2")
+    settings, used = SimpleNamespace(proxy=wrong), []
+
+    async def request(method, url, *, proxy):
+        used.append(proxy)
+        if len(used) < 4:
+            raise aiohttp.ClientConnectionError
+        return MagicMock(status=200, read=AsyncMock())
+
+    async def wait_until_closed():
+        # the user does something in the meantime
+        settings.proxy = right if len(used) == 1 else URL()
+
+    client = MagicMock(settings=settings)
+    client.get_session = AsyncMock(return_value=SimpleNamespace(request=request, timeout=aiohttp.ClientTimeout(total=1)))
+    client.gui = SimpleNamespace(
+        close_requested=False, coro_unless_closed=lambda coro: coro, wait_until_closed=wait_until_closed
+    )
+
+    async def main() -> None:
+        async with Twitch.request(client, "GET", "https://example.com") as response:
+            assert response.status == 200
+        # somebody who asks for a certain one gets that
+        async with Twitch.request(client, "GET", "https://example.com", proxy=wrong):
+            pass
+
+    asyncio.run(main())
+    assert used == [wrong, right, None, None, wrong]
