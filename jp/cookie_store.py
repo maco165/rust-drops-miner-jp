@@ -13,6 +13,7 @@ import shutil
 import asyncio
 import logging
 from pathlib import Path
+from contextlib import suppress
 from http.cookies import Morsel
 from email.utils import formatdate
 from typing import Any, TypeVar, TYPE_CHECKING
@@ -135,6 +136,15 @@ def save_cookies(jar: CookieJar, path: Path) -> None:
             "ログイン情報を保存できませんでした。次の起動で、もう一度ログインが必要になることがあります "
             f"({type(exc).__name__})"
         )
+
+
+def delete_cookies(path: Path) -> bool:
+    """
+    Returns if they're really gone. Another program, like an antivirus, could be reading the file right now.
+    """
+    with suppress(OSError):
+        _retry(lambda: path.unlink(missing_ok=True))
+    return not path.exists()
 
 
 def load_cookies(jar: CookieJar, path: Path) -> None:

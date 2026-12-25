@@ -40,6 +40,7 @@ from translate import _
 from cache import ImageCache
 from version import __version__
 from taskbar import TaskbarProgress
+from cookie_store import delete_cookies
 from compact import CompactView, window_title
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
@@ -47,6 +48,7 @@ from constants import (
     MAX_INT,
     SELF_PATH,
     IS_PACKAGED,
+    COOKIES_PATH,
     SCRIPTS_PATH,
     WINDOW_TITLE,
     LOGGING_LEVELS,
@@ -2206,9 +2208,11 @@ class SettingsPanel:
 
 class HelpTab:
     WIDTH = 800
+    REVOKE_TIME = timedelta(seconds=5)
 
     def __init__(self, manager: GUIManager, master: ttk.Widget):
         self._twitch = manager._twitch
+        self._invalidate_task: asyncio.Task[None] | None = None
         master.rowconfigure(0, weight=1)
         master.columnconfigure(0, weight=1)
         # use a frame to center the content within the tab
@@ -2310,24 +2314,57 @@ class HelpTab:
         self._invalidate_button.grid(column=1, row=0)
 
     def invalidate_token(self) -> None:
-        # sync to async bridge
-        asyncio.create_task(task_wrapper(self._invalidate_token)())
+        # the button can still be pressed while the previous one waits for Twitch
+        if self._invalidate_task is None or self._invalidate_task.done():
+            # sync to async bridge
+            self._invalidate_task = asyncio.create_task(task_wrapper(self._invalidate_token)())
 
     async def _invalidate_token(self) -> None:
-        auth_state = await self._twitch.get_auth()
-        async with self._twitch.request(
-            "POST",
-            "https://id.twitch.tv/oauth2/revoke",
-            data={
-                "client_id": self._twitch._client_type.CLIENT_ID,
-                "token": auth_state.access_token,
-            }
-        ) as response:
-            if response.status == 200:
-                auth_state.invalidate(delete_cookies=True)
-            else:
-                logger.error(f"Failed to invalidate the auth token: {response.status}")
-        self._twitch.change_state(State.RESTART)
+        client, auth_state = self._twitch, self._twitch._auth_state
+        # What's saved on this computer goes first, because Twitch might not answer,
+        # and the application can be closed in the meantime.
+        if client._session is not None:
+            client._session.cookie_jar.clear()
+        delete_cookies(COOKIES_PATH)
+        # NOTE: The login stays in the memory until this is over,
+        # because the other tasks would open the login page without it.
+        revoked = False
+        try:
+            session = await client.get_session()
+            # Without a limit, it'd be repeated for as long as there's no connection.
+            # NOTE: 'request' takes the time for an answer off again, so it's added here.
+            limit = self.REVOKE_TIME + timedelta(seconds=session.timeout.total or 0)
+            async with client.request(
+                "POST",
+                "https://id.twitch.tv/oauth2/revoke",
+                data={
+                    "client_id": client._client_type.CLIENT_ID,
+                    "token": auth_state.access_token,
+                },
+                invalidate_after=datetime.now(timezone.utc) + limit,
+            ) as response:
+                revoked = response.status == 200
+        except ExitRequest:
+            raise
+        except Exception as exc:
+            # there are many ways for this to fail, and all of them mean the same
+            logger.info(f"The login couldn't be revoked: {type(exc).__name__}")
+        finally:
+            # another program could have been reading the file at the beginning
+            if not delete_cookies(COOKIES_PATH):
+                client.print(
+                    "ログイン情報のファイルを消せませんでした。"
+                    "アプリを終えて、フォルダの中の cookies.jar を消してください。",
+                    error=True,
+                )
+        if not revoked:
+            client.print(
+                "Twitch の側では取り消せませんでした。"
+                "説明書の「安全のための説明」にある「ログインの取り消し方」を見てください。",
+                error=True,
+            )
+        auth_state.invalidate()
+        client.change_state(State.RESTART)
 
 
 ##########################################
