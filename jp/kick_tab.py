@@ -238,10 +238,13 @@ class KickTab:
 
     def _run_results(self) -> None:
         # only this thread can touch the window
-        while not self._results.empty():
-            callback, result = self._results.get()
-            callback(result)
-        self._root.after(100, self._run_results)
+        try:
+            while not self._results.empty():
+                callback, result = self._results.get()
+                callback(result)
+        finally:
+            # one that fails doesn't stop the other ones
+            self._root.after(100, self._run_results)
 
     def _fetch(self, func: abc.Callable[[], Any], callback: abc.Callable[[Any], None]) -> None:
         """The callback gets the exception if it fails."""
@@ -292,9 +295,10 @@ class KickTab:
             self.start()
 
     def sign_out(self) -> None:
-        self.stop(close=False)
+        # this has to happen, no matter what else goes wrong
         self._token = self._known_at = None
         self._fetch(self._browser.delete, self._on_browser)
+        self.stop(close=False)
 
     def _on_browser(self, result: Exception | None) -> bool:
         if result is not None:

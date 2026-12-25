@@ -101,6 +101,13 @@ def test_campaigns():
     assert everyone.counts("anybody") and found[1].counts("b") and not found[1].counts("a")
     for nothing in ([], None):
         assert kick_drops.parse_campaigns(json.dumps({"data": nothing})) == []
+    # a reward without any time can't be a part of it, and a date without a time zone is still a point in time
+    odd, = kick_drops.parse_campaigns(json.dumps({"data": [
+        item("odd", ends_at="2027-01-07T19:00:00", rewards=((0, "Nothing"), (-5, "Less"), (60, "Box"))),
+        item("none", rewards=((0, "Nothing"),)),
+    ]}))
+    assert odd.rewards == (Reward("Box", 3600),) and odd.ends_at == datetime(2027, 1, 7, 19, tzinfo=timezone.utc)
+    odd.is_active(datetime.now(timezone.utc))
 
 
 def test_progress():
@@ -314,6 +321,11 @@ def test_pictures(server, monkeypatch, tmp_path):
         files[0].write_bytes(broken)
         found, asked = load(*paths)
         assert found == paths and len(asked) == 1 and files[0].read_bytes() == good
+    # a small file can be a huge picture
+    monkeypatch.setattr(kick_drops, "MAX_PIXELS", 80 * 80 - 1)
+    assert load("drops/good/4.png", paths[1]) == ([paths[1]], ["drops/good/4.png"])
+    monkeypatch.undo()
+    monkeypatch.setattr(kick_drops, "PICTURE_URL", f"{server.url}/{{}}")
     # and those that aren't needed anymore are deleted, but nothing else
     (folder / "note.txt").touch()
     assert load("drops/good/3.png") == (["drops/good/3.png"], ["drops/good/3.png"])
@@ -863,6 +875,16 @@ def test_logging_out(tmp_path, monkeypatch):
     assert app.login == ("ログインしていません", "ログイン", "normal") and app.watching == "ログインしていません"
     app.pass_time(kick_tab.CHECK_INTERVAL + 5)
     assert not app.did_now() and app.buttons == ["normal", "disabled", "disabled"]
+    # it's gone even if something else goes wrong
+    app.browser.ready = True
+    app.tab.start()
+    assert "login" in app.did_now() and app.tab._token is not None
+    stop = app.tab.stop
+    monkeypatch.setattr(app.tab, "stop", MagicMock(side_effect=ZeroDivisionError))
+    with pytest.raises(ZeroDivisionError):
+        app.tab.sign_out()
+    assert app.tab._token is None and app.did_now() == ["delete"]
+    monkeypatch.setattr(app.tab, "stop", stop)
     app.close()
 
 

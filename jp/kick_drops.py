@@ -38,6 +38,8 @@ LIVE_URL = (
 )
 TIMEOUT = 15  # seconds
 MAX_SIZE = 5 * 1024 * 1024
+# a small file can contain a picture that fills the memory
+MAX_PIXELS = 4096 * 4096
 CAMPAIGNS_URL = "https://web.kick.com/api/v1/drops/campaigns"
 PROGRESS_URL = "https://web.kick.com/api/v1/drops/progress"
 PICTURE_URL = "https://ext.cdn.kick.com/{}"
@@ -79,7 +81,9 @@ class Campaign:
 
 
 def _parse_date(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace('Z', "+00:00"))
+    date = datetime.fromisoformat(text.replace('Z', "+00:00"))
+    # these can't be compared with the other ones
+    return date if date.tzinfo is not None else date.replace(tzinfo=timezone.utc)
 
 
 def _parse_picture(path: object) -> str:
@@ -100,7 +104,7 @@ def parse_campaigns(text: str) -> list[Campaign]:
         rewards = sorted(
             (Reward(
                 str(reward["name"]).strip(), int(reward["required_units"]) * 60, _parse_picture(reward.get("image_url"))
-            ) for reward in item.get("rewards") or ()),
+            ) for reward in item.get("rewards") or () if int(reward["required_units"]) > 0),
             key=lambda reward: reward.seconds,
         )
         if rewards:
@@ -208,6 +212,8 @@ def _load_picture(path: str, file: Path) -> Image.Image:
             # it's going to be replaced
             pass
     with Image.open(io.BytesIO(_read(PICTURE_URL.format(path))), formats=PICTURE_FORMATS) as image:
+        if image.width * image.height > MAX_PIXELS:
+            raise ValueError("The picture is too large")
         picture = image.convert("RGBA").resize(PICTURE_SIZE, Image.Resampling.LANCZOS)
     file.parent.mkdir(parents=True, exist_ok=True)
     picture.save(file)
