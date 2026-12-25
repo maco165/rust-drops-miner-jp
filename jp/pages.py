@@ -15,10 +15,10 @@ from PIL.ImageTk import PhotoImage
 
 import gui
 from translate import _
-from texts import CLAIM_URL
 from constants import State
-from version import __version__
-from widgets import GAP, ChoiceBox, LongLabel, Scroll, ShortLabel, on_wheel, set_shown
+from version import JP_VERSION, __version__
+from texts import CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, TWITCH_SIGN_OUT
+from widgets import GAP, Account, ChoiceBox, LongLabel, Scroll, Section, ShortLabel, on_wheel, set_shown
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -28,8 +28,13 @@ if TYPE_CHECKING:
 
 
 EDGE = 16
+FOCUS_SPACE = 24  # around the widget that the keyboard has got to
 TILE_WIDTH = 132
 MAX_NAMES = 5
+SETTINGS_WIDTH = 760
+BOX_WIDTH = 16  # letters
+AUTOSTART_WAYS = "しない", "窓を開く", "トレイに入れる"
+RESTART = "変更は、開き直すと反映されます。"
 PROJECT_URL = "https://github.com/maco165/rust-drops-miner-jp"
 
 
@@ -50,6 +55,7 @@ class ScrollPage(tk.Canvas):
         self.inside.bind("<Unmap>", lambda event: self._set_height(self.inside.winfo_reqheight()))
         self.bind("<<ThemeChanged>>", lambda event: self._paint())
         on_wheel(self, lambda step: self.yview_scroll(step * 4, "units"))
+        self.bind_all("<FocusIn>", self._follow, True)
         self._paint()
 
     def _resize(self, event: tk.Event[ScrollPage]) -> None:
@@ -60,6 +66,16 @@ class ScrollPage(tk.Canvas):
         self._height = height
         # Tk lets everything move down otherwise, when there's not enough to fill the window
         self.configure(scrollregion=(0, 0, 1, max(height, self.winfo_height())))
+
+    def _follow(self, event: tk.Event[tk.Misc]) -> None:
+        """The keyboard can get to something that's out of view."""
+        # the lists that boxes open aren't widgets of Python, and they're never out of view
+        if isinstance(event.widget, tk.Misc) and self.winfo_ismapped() and str(event.widget).startswith(f"{self.inside}."):
+            top = event.widget.winfo_rooty() - self.inside.winfo_rooty() - FOCUS_SPACE
+            bottom = top + event.widget.winfo_height() + 2 * FOCUS_SPACE
+            first, height = self.canvasy(0), self.winfo_height()
+            if top < first or bottom > first + height:
+                self.yview_moveto(max(0, top if top < first else bottom - height) / max(1, self._height))
 
     def _paint(self) -> None:
         self.configure(background=self._look.colors["plate"])
@@ -365,91 +381,95 @@ class SettingsPage(gui.SettingsPanel):
         master.columnconfigure(0, weight=1)
         page = ScrollPage(look, master)
         page.grid(column=0, row=0, sticky="nsew", pady=(4, 0))
-        halves = []
-        for column in (0, 1):
-            page.inside.columnconfigure(column, weight=1, uniform="half")
-            halves.append(half := look.frame(page.inside, "Plate"))
-            half.grid(column=column, row=0, sticky="nsew", padx=(EDGE // 2, 0) if column else (0, EDGE // 2))
-            half.columnconfigure(0, weight=1)
-        left, right = halves
+        # in the middle, and not wider than what's easy to read
+        page.inside.columnconfigure((0, 2), weight=1)
+        page.inside.columnconfigure(1, minsize=SETTINGS_WIDTH)
+        everything = look.frame(page.inside, "Plate", padding=(0, 8, 0, 40))
+        everything.grid(column=1, row=0, sticky="ew")
+        everything.columnconfigure(0, weight=1)
 
-        card = self._add_card(left, _("gui", "settings", "general", "name"))
-        look.label(card, "Raised", "言語（再起動が必要）").grid(column=0, row=1, sticky="w")
-        ChoiceBox(
-            card, "Raised", list(_.languages), self._set_language, textvariable=self._vars["language"], width=14
-        ).grid(column=1, row=1, sticky="e", pady=(0, 6))
-        options = [("autostart", _name("general", "autostart"), self._vars["autostart"], self.update_autostart)]
-        if gui.HAS_TRAY:
-            options.append(("tray", _name("general", "tray"), self._vars["tray"], self.update_autostart))
-            options.append(self._get_option("tray_notifications", _name("general", "tray_notifications")))
-        options.append(
-            ("dark_mode", _name("general", "dark_mode"), self._vars["dark_mode"], self.update_dark_mode)
-        )
-        options.append(self._get_option("compact", "起動時に小さく表示"))
+        section = Section(everything, "アカウント")
+        self.accounts = {"Twitch": Account(
+            section, "Twitch", TWITCH_SIGN_OUT, lambda: manager.login.press(), lambda: manager.help.invalidate_token()
+        )}
         if sys.platform == "win32":
-            options.append(self._get_option("taskbar_progress", "タスクバーに進み具合"))
-        options.append(self._get_option("check_updates", "新しい版を確認"))
-        self._add_switches(card, 2, options)
-        look.label(card, "Raised", _name("general", "proxy")).grid(
-            column=0, row=20, columnspan=2, sticky="w", pady=(10, 4)
-        )
-        # the original one has written its own placeholder into the variable that it was given
-        self._vars["proxy"] = tk.StringVar(card, str(self._settings.proxy))
-        self._proxy = gui.PlaceholderEntry(
-            card, validate="focusout", prefill="http://", textvariable=self._vars["proxy"],
-            placeholder="http://username:password@address:port", placeholdercolor=look.colors["muted"],
-            style="Raised.TEntry",
-        )
-        self._proxy.config(validatecommand=partial(gui.proxy_validate, self._proxy, self._settings))
-        self._proxy.grid(column=0, row=21, columnspan=2, sticky="ew")
-
-        card = self._add_card(left, _("gui", "settings", "reload"))
-        LongLabel(
-            card, _name("reload_text"), style="Muted.Raised.TLabel"
-        ).grid(column=0, row=1, sticky="ew")
-        look.button(
-            card, "Raised", _("gui", "settings", "reload"), height=40,
-            command=manager._twitch.state_change(State.INVENTORY_FETCH),
-        ).grid(column=1, row=1, padx=(GAP, 0))
-
+            self.accounts["Kick"] = Account(
+                section, "Kick", KICK_SIGN_OUT, lambda: manager.kick.sign_in(), lambda: manager.kick.sign_out()
+            )
+        for account in self.accounts.values():
+            section.add_widget(account)
         if sys.platform == "win32":
+            section.add_note(KICK_WARNING)
             # what's in there comes from the page for Kick
-            self.kick = self._add_card(right, "Kick")
-        card = self._add_card(right, _("gui", "settings", "advanced", "name"))
-        look.label(
-            card, "Raised", _("gui", "settings", "advanced", "warning"), role="Rust", font="strong"
-        ).grid(column=0, row=1, columnspan=2, sticky="w")
-        LongLabel(
-            card, _("gui", "settings", "advanced", "warning_text"), style="Muted.Raised.TLabel"
-        ).grid(column=0, row=2, columnspan=2, sticky="ew", pady=(0, 6))
-        self._add_switches(card, 3, [
-            self._get_option(name, _name("advanced", name)) for name in ("enable_badges_emotes", "available_drops_check")
-        ])
+            self.kick = Section(everything, "Kick")
 
-        self.about = self._add_card(right, "この版について")
-
-    def _add_card(self, half: ttk.Frame, title: str) -> ttk.Frame:
-        """Below the ones that are there already"""
-        card = self._look.card(half, "Raised", padding=(20, 12, 20, 14))
-        card.grid(column=0, row=half.grid_size()[1], sticky="ew", pady=(0, EDGE))
-        card.columnconfigure(0, weight=1)
-        self._look.label(card, "Raised", title, font="section").grid(
-            column=0, row=0, columnspan=2, sticky="w", pady=(0, 6)
+        section = Section(everything, "起動と表示")
+        option = section.add("自動起動", "パソコンにサインインしたとき、自動で始めます。")
+        ways = AUTOSTART_WAYS if gui.HAS_TRAY else AUTOSTART_WAYS[:2]
+        self._autostart = option.put(ChoiceBox(option, "Plate", list(ways), self._set_autostart, width=BOX_WIDTH))
+        self._autostart.current(
+            (2 if gui.HAS_TRAY and self._vars["tray"].get() else 1) if self._vars["autostart"].get() else 0
         )
-        return card
+        self._add_option(section, "compact", "起動時に小さく表示", "進み具合だけの、小さな窓で始めます。")
+        section.add_switch(
+            _name("general", "dark_mode"), "画面を暗い色にします。", self._vars["dark_mode"], self.update_dark_mode
+        )
+        option = section.add("言語", RESTART)
+        option.put(ChoiceBox(
+            option, "Plate", list(_.languages), self._set_language, textvariable=self._vars["language"], width=BOX_WIDTH
+        ))
 
-    def _get_option(self, name: str, text: str) -> tuple:
-        variable = tk.IntVar(self._look._root, int(getattr(self._settings, name)))
-        return name, text, variable, partial(self.update_option, name, variable)
+        section = Section(everything, "お知らせ")
+        if gui.HAS_TRAY:
+            self._add_option(
+                section, "tray_notifications", _name("general", "tray_notifications"),
+                "トレイにあるとき、Drops の受け取りを知らせます。",
+            )
+        if sys.platform == "win32":
+            self._add_option(
+                section, "taskbar_progress", "タスクバーに進み具合", "タスクバーのアイコンに、進み具合を線で出します。"
+            )
+        self._add_option(section, "check_updates", "新しい版を確認", "GitHub に新しい版があるか調べます。")
 
-    def _add_switches(self, card: ttk.Frame, row: int, options: list[tuple]) -> None:
-        for row, (_name, text, variable, command) in enumerate(options, row):
-            ttk.Checkbutton(
-                card, text=text, variable=variable, command=command, style="Switch.Raised.TCheckbutton"
-            ).grid(column=0, row=row, columnspan=2, sticky="ew", ipady=6)
+        section = Section(everything, _("gui", "settings", "advanced", "name"))
+        option = section.add(_("gui", "settings", "reload"), "キャンペーンと配信を、すぐに調べ直します。")
+        option.put(look.button(option, "Plate", _("gui", "settings", "reload"), command=self._reload))
+        option = section.add("プロキシ", f"会社や学校などで要るときだけ入れます。{RESTART}")
+        # the original one has written its own placeholder into the variable that it was given
+        self._vars["proxy"] = tk.StringVar(option, str(self._settings.proxy))
+        self._proxy = option.put(gui.PlaceholderEntry(
+            option, validate="focusout", prefill="http://", textvariable=self._vars["proxy"], width=28,
+            placeholder="http://アドレス:ポート", placeholdercolor=look.colors["muted"], style="Plate.TEntry",
+        ))
+        self._proxy.config(validatecommand=partial(gui.proxy_validate, self._proxy, self._settings))
+        warning = _("gui", "settings", "advanced", "warning"), _("gui", "settings", "advanced", "warning_text")
+        section.add_note(' '.join(warning).replace('\n', ' '), role="Rust", space=(12, 4))
+        for name, text in (
+            ("enable_badges_emotes", "バッジやエモートがもらえるキャンペーンも、対象にします。"),
+            ("available_drops_check", "配信が Drops の対象かどうかを、追加で調べます。"),
+        ):
+            self._add_option(section, name, _name("advanced", name), text)
+
+        self.about = Section(everything, "この版について")
+
+    def _add_option(self, section: Section, name: str, title: str, text: str) -> None:
+        """A switch that's named after the setting it changes"""
+        variable = tk.IntVar(section, int(getattr(self._settings, name)))
+        section.add_switch(title, text, variable, partial(self.update_option, name, variable))
 
     def _set_language(self) -> None:
         self._settings.language = self._vars["language"].get()
+
+    def _set_autostart(self) -> None:
+        way = self._autostart.current()
+        self._vars["autostart"].set(way > 0)
+        self._vars["tray"].set(way > 1)
+        self.update_autostart()
+
+    def _reload(self) -> None:
+        self._manager._twitch.change_state(State.INVENTORY_FETCH)
+        if self._manager.kick is not None:
+            self._manager.kick.load()
 
     def update_dark_mode(self) -> None:
         super().update_dark_mode()
@@ -460,42 +480,29 @@ class SettingsPage(gui.SettingsPanel):
 
 
 class About(gui.HelpTab):
-    """Who has made it, where to find help, and how to take the login back"""
-    LINKS = (
-        ("元のアプリの作者：", "DevilXD", "https://github.com/DevilXD"),
-        ("元のリポジトリ：", "DevilXD/TwitchDropsMiner", "https://github.com/DevilXD/TwitchDropsMiner"),
-        ("元の作者への寄付：", "buymeacoffee.com/DevilXD", "https://www.buymeacoffee.com/DevilXD"),
-        ("この版 (非公式)：", "maco165/rust-drops-miner-jp", PROJECT_URL),
-        ("不具合の報告：", "GitHub の Issues", f"{PROJECT_URL}/issues"),
-        ("使い方：", "説明書を開く", f"{PROJECT_URL}/blob/kick/docs/usage.md"),
-    )
+    """Who has made it, and where to find help. The original one also knows how to take the login back."""
 
-    def __init__(self, manager: gui.GUIManager, spare: ttk.Frame, card: ttk.Frame) -> None:
+    def __init__(self, manager: gui.GUIManager, spare: ttk.Frame, section: Section, account: Account) -> None:
         super().__init__(manager, ttk.Frame(spare))
-        look = manager.look
-        info = look.frame(card, "Raised")
-        info.grid(column=0, row=1, columnspan=2, sticky="ew")
-        row = 0
-        for row, (text, name, link) in enumerate(self.LINKS):
-            look.label(info, "Raised", text, role="Muted").grid(column=0, row=row, sticky="w", padx=(0, 8))
-            self._add_link(look, info, name, link).grid(column=1, row=row, sticky="w")
-        look.label(info, "Raised", "元のツールの版：", role="Muted").grid(column=0, row=(row := row + 1), sticky="w")
-        look.label(info, "Raised", __version__).grid(column=1, row=row, sticky="w")
-        for key, link in (
-            ("inventory", "https://www.twitch.tv/drops/inventory"), ("campaigns", "https://www.twitch.tv/drops/campaigns")
+        # it can only be pressed while there's a login
+        self._invalidate_button = account.sign_out
+        self._invalidate_button.config(state="disabled")
+        for title, text, links in (
+            ("Rust Drops Miner JP", f"v{JP_VERSION} (非公式)", (
+                ("GitHub", PROJECT_URL), ("説明書", f"{PROJECT_URL}/blob/kick/docs/usage.md"),
+                ("不具合の報告", f"{PROJECT_URL}/issues"),
+            )),
+            ("元のツール", f"DevilXD さんの TwitchDropsMiner ({__version__}) を元にしています。", (
+                ("GitHub", "https://github.com/DevilXD/TwitchDropsMiner"),
+                ("寄付", "https://www.buymeacoffee.com/DevilXD"),
+            )),
+            ("Drops のページ", "受け取ったものを、いつものブラウザで確かめます。", (
+                ("Twitch", "https://www.twitch.tv/drops/inventory"), ("Kick", CLAIM_URL),
+            )),
         ):
-            self._add_link(look, info, _("gui", "help", "links", key), link).grid(
-                column=0, row=(row := row + 1), columnspan=2, sticky="w"
-            )
-        LongLabel(
-            card, _("gui", "help", "invalidate", "text").rstrip(':：'), style="Muted.Raised.TLabel"
-        ).grid(column=0, row=2, sticky="ew", pady=(12, 0))
-        self._invalidate_button = look.button(
-            card, "Raised", _("gui", "help", "invalidate", "button"), height=40, command=self.invalidate_token,
-            state="disabled",
-        )
-        self._invalidate_button.grid(column=1, row=2, padx=(GAP, 0), pady=(12, 0))
-
-    @staticmethod
-    def _add_link(look: Look, master: ttk.Frame, text: str, link: str) -> ttk.Label:
-        return gui.LinkLabel(master, text=text, link=link, style="Link.Raised.TLabel", font=look.fonts["link"], padding=0)
+            option = section.add(title, text)
+            for column, (name, link) in enumerate(links, 1):
+                button = manager.look.button(option, "Plate", name, icon="open", command=partial(gui.webopen, link))
+                # it leads to somewhere else, so that's behind the name
+                button.config(compound="right", padding=(16, 0, 10, 0))
+                option.put(button, column)

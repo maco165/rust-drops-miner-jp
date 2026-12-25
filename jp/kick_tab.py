@@ -17,14 +17,16 @@ from urllib.error import HTTPError
 import kick_drops
 from look import get_look
 from utils import webopen
+from translate import _
 from widgets import (
-    Action, Cell, ChoiceBox, Field, Lamp, LongLabel, ProgressCard, Row, RowList, StreamList, set_shown
+    Account, Action, Cell, ChoiceBox, Lamp, LongLabel, ProgressCard, Row, Section, StreamList, make_help, set_shown
 )
-from texts import ALL_CLAIMED, CLAIM_URL, CLAIMED, FINISHED, NOTHING, NO_CAMPAIGNS, time_left
+from texts import (
+    ALL_CLAIMED, CLAIM_URL, CLAIMED, FINISHED, KICK_HELP, KICK_WARNING, NOTHING, NO_CAMPAIGNS, time_left
+)
 from kick_browser import CORNER, HIDDEN, MINIMIZED, WAYS, Browser, BrowserError
 from kick_drops import (
-    CHANNEL_URL, Campaign, CampaignState, Chooser, Progress, RewardState, State, Stopwatch, Stream, Wanted,
-    parse_channel,
+    CHANNEL_URL, Campaign, CampaignState, Chooser, Progress, RewardState, State, Stopwatch, Stream
 )
 
 if TYPE_CHECKING:
@@ -38,7 +40,11 @@ logger = logging.getLogger("TwitchDrops.kick")
 TITLE = "Kick"
 WAY_NAMES = {HIDDEN: "窓を隠す", MINIMIZED: "最小化する", CORNER: "右下に出しておく"}
 WAY_STATES = {HIDDEN: "窓を隠しています", MINIMIZED: "最小化しています", CORNER: "小さな窓で見ています"}
-WANTED_COLUMNS = 0.55, 0.77, 1
+# whether it's there, and what the settings say about it
+QUALITY_TEXTS = {
+    False: "160p にすると、通信量が減ります。手順に沿って、小さな拡張機能を自分で入れます。",
+    True: "通信量を減らしています。",
+}
 SAVE_INTERVAL = 30  # seconds
 RECEIVER_INTERVAL = 30  # seconds
 CHECK_INTERVAL = 5 * 60  # seconds
@@ -55,11 +61,6 @@ Kick を見るための、専用の Chrome が開きます。いつもの Kick �
 ・Kick の規約は自動のアクセスを禁じています。アカウントが停止されるおそれがあります
 
 続けますか?"""
-HELP = (
-    "ログインすると、次からは開くだけで始まります。はじめの 15 秒ほどは、右下に小さな窓が出ます。"
-    "報酬の時間になると、受け取りのページをいつものブラウザで開くので、「受け取る」を押してください。"
-)
-WARNING = "Kick の規約は自動のアクセスを禁じているので、アカウントが停止されるおそれがあります。"
 ALL_WATCHED = "いまある報酬の時間は、全部見終わりました。受け取りのページで、残りを受け取ってください。"
 PAGE_OPENED = "受け取りのページを開きました。「受け取る」を押してください。"
 
@@ -109,8 +110,9 @@ class KickTab:
         card: ttk.Frame,
         side: ttk.Frame,
         footer: ttk.Frame,
-        # a part of the settings
-        options: ttk.Frame,
+        # these are on the page of the settings
+        account: Account,
+        section: Section,
         folder: Path,
         # how far it is, and if there's a reward to be claimed
         show_state: abc.Callable[[str, bool], None],
@@ -169,73 +171,30 @@ class KickTab:
         self._page_at: int | None = None
 
         self._card = ProgressCard(card, "Kick")
-        self._sign_in = self._card.add_button("Kick にログイン", command=self.sign_in)
+        self._account = account
+        self._sign_in = self._card.add_button(_("gui", "login", "button"), command=self.sign_in)
         self._start = self._card.add_button("始める", icon="start", command=self.start)
         self._stop = self._card.add_button("止める", icon="stop", command=self.stop)
         self._list = StreamList(side)
-        # that's in the same place, for as long as there's nothing on the list
-        self._help = LongLabel(side, HELP + WARNING, style="Muted.Plate.TLabel")
-        self._help.grid(column=0, row=2, sticky="new", padx=12, pady=8)
-        self._help.lift()
+        self._help = make_help(side, KICK_HELP + KICK_WARNING)
         self._login_lamp, self._stream_lamp = Lamp(footer, 0), Lamp(footer, 1)
-        self._make_options(options)
+        self._make_options(section)
         self._loading = True
         # why the campaigns couldn't be read
         self._load_problem = ''
         self._say('')
         self._refresh()
 
-    def _make_options(self, options: ttk.Frame) -> None:
-        look = get_look(options)
-
-        def add_option(row: int, text: str, *widgets: ttk.Widget) -> None:
-            options.rowconfigure(row, minsize=44)
-            look.label(options, "Raised", text).grid(column=0, row=row, sticky="w")
-            for widget in widgets:
-                widget.grid(column=1, row=row, sticky="e")
-
-        self._way_box = ChoiceBox(options, "Raised", list(WAY_NAMES.values()), self._save, width=14)
+    def _make_options(self, section: Section) -> None:
+        option = section.add("専用の Chrome の見方", "配信を再生する窓の置き方です。止めているときに変えられます。")
+        look = get_look(option)
+        self._way_box = option.put(ChoiceBox(option, "Plate", list(WAY_NAMES.values()), self._save, width=16))
         self._way_box.current(WAYS.index(self._state.way) if self._state.way in WAYS else 0)
-        self._quality = look.button(options, "Raised", "160p にする", height=40, command=self.add_quality)
-        self._has_quality_label = look.label(
-            options, "Raised", "160p 設定済み", role="Muted", image=look.icon("check", "muted"), compound="left"
-        )
-        self._sign_out = look.button(options, "Raised", "ログインを消す", height=40, command=self.sign_out)
-        self._sign_out_label = look.label(options, "Raised", "ログインしていません", role="Muted")
-        add_option(1, "専用の Chrome の見方", self._way_box)
-        add_option(2, "画質", self._quality, self._has_quality_label)
-        add_option(3, "Kick のログイン", self._sign_out, self._sign_out_label)
-        look.label(options, "Raised", "見たい配信者", font="strong").grid(column=0, row=4, sticky="w", pady=(10, 0))
-        look.label(
-            options, "Raised", "上から順に見ます。空なら自動で選びます", role="Muted"
-        ).grid(column=0, row=5, columnspan=2, sticky="w")
-        self._names = names = look.frame(options, "Raised", height=28)
-        names.grid(column=0, row=6, columnspan=2, sticky="ew")
-        look.label(names, "Raised", "配信者", role="Muted").place(x=0, y=6)
-        for column, text in zip(WANTED_COLUMNS, ("見る時間", "見た時間")):
-            look.label(names, "Raised", text, role="Muted").place(relx=column, y=6, anchor="ne")
-        self._wanted = RowList(options, "Raised", WANTED_COLUMNS, indent=False)
-        self._wanted.grid(column=0, row=7, columnspan=2, sticky="ew")
-        entry = look.frame(options, "Raised")
-        entry.grid(column=0, row=8, columnspan=2, sticky="ew", pady=(6, 0))
-        entry.columnconfigure(0, weight=1)
-        entry.columnconfigure(1, minsize=64)
-        self._wanted_name = Field(entry, "Raised", "名前か、配信のページのアドレス", width=1)
-        self._wanted_name.grid(column=0, row=0, sticky="ew")
-        self._wanted_minutes = Field(entry, "Raised", "0", width=1, justify="right")
-        self._wanted_minutes.grid(column=1, row=0, sticky="ew", padx=(8, 0))
-        for field in (self._wanted_name, self._wanted_minutes):
-            field.bind("<Return>", lambda event: self.add_wanted())
-        look.label(entry, "Raised", "分").grid(column=2, row=0, padx=8)
-        look.button(
-            entry, "Raised", "足す", kind="Primary", height=40, command=self.add_wanted
-        ).grid(column=3, row=0)
-        self._wanted_problem = LongLabel(options, style="Bad.Raised.TLabel")
-        self._wanted_problem.grid(column=0, row=9, columnspan=2, sticky="ew", pady=(4, 0))
-        self._wanted_problem.grid_remove()
-        LongLabel(options, WARNING, style="Muted.Raised.TLabel").grid(
-            column=0, row=10, columnspan=2, sticky="ew", pady=(10, 0)
-        )
+        self._quality_option = option = section.add("画質")
+        self._quality = option.put(look.button(option, "Plate", "160p にする", command=self.add_quality))
+        self._has_quality_label = option.put(look.label(
+            option, "Plate", "160p 設定済み", role="Muted", image=look.icon("check", "muted"), compound="left"
+        ))
 
     # these are for the window around it
 
@@ -318,11 +277,9 @@ class KickTab:
             self.start()
 
     def sign_out(self) -> None:
-        if messagebox.askokcancel(
-            TITLE, "専用の Chrome から、Kick のログインを消します。「Kick 160p」は残ります。", parent=self._root
-        ):
-            self._token = self._known_at = None
-            self._fetch(self._browser.delete, self._on_browser)
+        self.stop(close=False)
+        self._token = self._known_at = None
+        self._fetch(self._browser.delete, self._on_browser)
 
     def _on_browser(self, result: Exception | None) -> bool:
         if result is not None:
@@ -432,47 +389,6 @@ class KickTab:
             self._say(PAGE_OPENED)
             self._root.bell()
 
-    # the channels that the user has asked for
-
-    def add_wanted(self) -> None:
-        name = parse_channel(self._wanted_name.get())
-        self._wanted_problem.set(
-            '' if name is not None else "配信者の名前か、Kick の配信のページのアドレスを入れてください。"
-        )
-        set_shown(self._wanted_problem, name is None)
-        if name is None:
-            return
-        try:
-            minutes = max(0, int(self._wanted_minutes.get()))
-        except ValueError:
-            minutes = 0
-        self._state.wanted = [item for item in self._state.wanted if item.name != name]
-        self._state.wanted.append(Wanted(name, minutes))
-        for field in (self._wanted_name, self._wanted_minutes):
-            field.delete(0, "end")
-        self._wanted_changed()
-
-    def raise_wanted(self, name: str) -> None:
-        wanted = self._state.wanted
-        index = next(index for index, item in enumerate(wanted) if item.name == name)
-        if index > 0:
-            wanted.insert(index - 1, wanted.pop(index))
-        self._wanted_changed()
-
-    def remove_wanted(self, name: str) -> None:
-        self._state.wanted = [item for item in self._state.wanted if item.name != name]
-        self._wanted_changed()
-
-    def _wanted_changed(self) -> None:
-        self._save()
-        self._refresh()
-        if self._chooser is not None and not self._preparing:
-            self._check_streams()
-
-    def _find_wanted(self) -> list[str]:
-        picked = [self._picked] if self._picked is not None else []
-        return picked + [item.name for item in self._state.wanted if not item.finished]
-
     # the time
 
     def _count(self) -> None:
@@ -487,9 +403,6 @@ class KickTab:
         for campaign in self._find_active():
             if campaign.counts(channel):
                 self._state.seconds[campaign.id] = max(0.0, self._seconds(campaign) + seconds)
-        for item in self._state.wanted:
-            if item.name == channel:
-                item.seconds = max(0.0, item.seconds + seconds)
 
     def _start_time(self) -> None:
         self._watch.start()
@@ -526,7 +439,7 @@ class KickTab:
         elif result is None:
             self._logged_out = True
             self.stop()
-            self._say("Kick にログインしていません。「Kick にログイン」から、ログインしてください。")
+            self._say("Kick のログインが見つかりません。「ログイン」を押して、ログインしてください。")
         else:
             self._token = result
             self.check_progress()
@@ -612,7 +525,7 @@ class KickTab:
         elif isinstance(result, Exception):
             self._show_problem("配信の一覧を読めませんでした。5 分後に調べ直します", result)
         elif (
-            channel := chooser.update(live, self._find_unfinished(), self._find_wanted())
+            channel := chooser.update(live, self._find_unfinished(), self._picked)
         ) is not None:
             self._open_stream(channel)
         elif chooser.current is None:
@@ -660,7 +573,7 @@ class KickTab:
         channel = self._chooser.current
         self._stop_time(take_back=True)
         logger.info(f"Kick: {channel} has stopped ({self._get_way(channel)})")
-        if channel in self._find_wanted() or any(
+        if channel == self._picked or any(
             channel in campaign.channels for campaign in self._find_unfinished()
         ):
             # no other one would do
@@ -754,7 +667,6 @@ class KickTab:
         # what's waiting for the user matters the most, and after that, what's next
         self._card.rewards.show(rows, next((row.text for row in rows if row.icon == "gift"), self._card.title.text))
         self._list.show(self._make_stream_rows(channel))
-        self._wanted.show([self._make_wanted_row(item) for item in self._state.wanted])
         self._show_inventory(self._make_inventory())
         self._update_buttons()
 
@@ -768,13 +680,23 @@ class KickTab:
             return ALL_WATCHED if self._has_unclaimed() else ALL_CLAIMED
         return ''
 
+    @property
+    def _signed_in(self) -> bool:
+        """Only Kick knows for sure, and it's asked before anything is watched."""
+        return self._browser.ready and not self._logged_out
+
+    def _get_login(self) -> str:
+        name = "logged_in" if self._signed_in else "logging_in" if self._signing_in else "logged_out"
+        return _("gui", "login", name)
+
     def _show_channel(self, channel: str | None) -> None:
         if channel is not None and self._playing:
             self._card.show_state(channel, " を視聴中", watching=True)
             self._stream_lamp.set(WAY_STATES[self._get_way(channel)])
         else:
             self._card.show_state(
-                "準備しています" if self._chooser is not None or self._loading
+                self._get_login() if not self._signed_in
+                else "準備しています" if self._chooser is not None or self._loading
                 # it goes on by itself then, and isn't waiting for the user
                 else "アイドル" if self._campaigns and not self._find_unfinished()
                 else "止まっています", watching=False,
@@ -782,11 +704,7 @@ class KickTab:
             self._stream_lamp.set(
                 "配信が届いていません" if self._stalled else "配信は開いていません", not self._stalled
             )
-        signed_in, ready = self._token is not None, self._browser.ready and not self._logged_out
-        self._login_lamp.set(
-            "Kick ログイン済み" if signed_in else "Kick ログイン保存済み" if ready else "Kick 未ログイン",
-            signed_in or ready,
-        )
+        self._login_lamp.set(f"Kick {self._get_login()}", self._signed_in)
 
     def _show_numbers(self, campaign: Campaign | None) -> None:
         percentage = ''
@@ -871,27 +789,16 @@ class KickTab:
             )) for campaign in self._campaigns
         )
 
-    def _make_wanted_row(self, item: Wanted) -> Row:
-        return Row(item.name, height=40, cells=(
-            Cell(duration(item.minutes * 60) if item.minutes else "終わるまで"),
-            Cell(duration(item.seconds) + (" ✔" if item.finished else '')),
-            (
-                Action(partial(self.raise_wanted, item.name), icon="up", hint="上へ", key=item.name),
-                Action(partial(self.remove_wanted, item.name), icon="close", hint="消す", key=item.name),
-            ),
-        ))
-
     def _update_buttons(self) -> None:
         busy, ready = self._chooser is not None, self._browser.ready
         idle = not busy and not self._signing_in
         # only those that can be used right now are there
         shown = []
         for button, visible, enabled in (
-            (self._sign_in, not busy and (not ready or self._logged_out), idle),
+            (self._sign_in, not busy and not self._signed_in, idle),
             # there's nothing to start when everything is finished
             (self._start, not busy and ready and bool(self._find_unfinished()), idle),
             (self._stop, busy, True),
-            (self._sign_out, ready, idle),
             (self._quality, not self._has_quality, ready and not self._signing_in and not self._preparing),
         ):
             button.config(state="normal" if visible and enabled else "disabled")
@@ -899,9 +806,12 @@ class KickTab:
                 shown.append(button)
         self._card.show_buttons(*(button for button in (self._sign_in, self._start, self._stop) if button in shown))
         for widget, visible in (
-            (self._sign_out, self._sign_out in shown), (self._sign_out_label, not ready),
-            (self._quality, self._quality in shown), (self._has_quality_label, self._has_quality),
-            (self._help, not ready), (self._names, bool(self._state.wanted)),
+            (self._quality, self._quality in shown), (self._has_quality_label, self._has_quality), (self._help, not ready)
         ):
             set_shown(widget, visible)
+        self._quality_option.set(QUALITY_TEXTS[self._has_quality])
+        self._account.show(self._get_login(), signed_in=self._signed_in)
+        for button in (self._account.sign_in, self._account.sign_out):
+            # the browser belongs to the user for as long as it's open for something like that
+            button.config(state="disabled" if self._signing_in else "normal")
         self._way_box.config(state="readonly" if idle else "disabled")

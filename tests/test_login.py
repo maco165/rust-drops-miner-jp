@@ -24,8 +24,8 @@ def test_login_is_visible(monkeypatch):
         pass
 
     client = MagicMock(_client_type=ClientType.ANDROID_APP)
-    # this is where it starts waiting for the user
-    client.gui.coro_unless_closed = AsyncMock(side_effect=Stop)
+    # this is where it waits for the user, and the second time is after it didn't work
+    client.gui.coro_unless_closed = AsyncMock(side_effect=[None, Stop])
     no_browser = SimpleNamespace(start=AsyncMock(side_effect=FileNotFoundError))
     monkeypatch.setitem(sys.modules, "zendriver", no_browser)
 
@@ -36,6 +36,7 @@ def test_login_is_visible(monkeypatch):
     asyncio.run(main())
     # brings back the full window from the tray, or the compact view
     client.gui.grab_attention.assert_called_once_with(sound=False)
+    no_browser.start.assert_awaited_once()
     assert client.gui.print.call_args.kwargs == {"error": True}
 
 
@@ -68,10 +69,15 @@ def test_button_after_logging_in(monkeypatch, tmp_path):
         login, logged_in = _("gui", "login", "button"), _("gui", "login", "logged_in")
         assert login != logged_in
         assert button() == (login, "disabled")
+        start = sys.modules["zendriver"].start
         waiting = asyncio.create_task(twitch._AuthState(client)._browser_login())
         await asyncio.sleep(0.1)
+        # nothing opens by itself
+        assert button() == (login, "normal") and not start.called
+        form._button.invoke()
+        await asyncio.sleep(0.1)
         # the browser is open, and the button is there for when it doesn't work
-        assert button() == (login, "normal")
+        assert button() == (login, "normal") and start.called
         Browser.main_tab.url = "https://www.twitch.tv/#access_token=made0up"
         assert await waiting == "made0up"
         form.update(logged_in, 123)

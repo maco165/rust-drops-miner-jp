@@ -37,8 +37,10 @@ import kick_tab
 import kick_drops
 import kick_browser
 from kick_browser import Browser, BrowserError
-from texts import CLAIM_URL
-from kick_drops import Campaign, Chooser, Progress, Reward, State, Stopwatch, Stream, Wanted, parse_streams
+from texts import CLAIM_URL, KICK_WARNING
+from translate import _
+from widgets import Account, Section
+from kick_drops import Campaign, Chooser, Progress, Reward, State, Stopwatch, Stream, parse_streams
 
 REWARDS = (Reward("Early Hat", 1800), Reward("Tom's Box", 3600), Reward("Late Door", 10800))
 PICTURE_COLOR = 200, 30, 60, 255
@@ -51,6 +53,13 @@ def campaign(id_: str = "now", *, hours: float = 49, rewards=REWARDS, channels=(
     return Campaign(
         id_, f"Campaign {id_}", now - timedelta(days=1), now + timedelta(hours=hours), rewards, frozenset(channels)
     )
+
+
+@pytest.fixture(autouse=True)
+def japanese():
+    _.set_language("日本語")
+    yield
+    _.set_language("English")
 
 
 @pytest.fixture(autouse=True)
@@ -159,15 +168,6 @@ def test_streams():
     assert not kick_drops._is_young(None) and not kick_drops._is_young("yesterday")
 
 
-@pytest.mark.parametrize("text, name", [
-    ("Danikongi", "danikongi"), ("https://kick.com/Enardo", "enardo"), (" www.kick.com/a-b_c/ ", "a-b_c"),
-    ("@x", "x"), ("https://kick.com/x?y=1", "x"), ("https://example.com/x", None), ("a b", None), ("", None),
-    ("../x", None), ("https://kick.com/a/b", None),
-])
-def test_channel(text, name):
-    assert kick_drops.parse_channel(text) == name
-
-
 def test_chooser():
     everyone, certain = campaign("everyone"), campaign("certain", channels=["c", "d"])
     chooser = Chooser()
@@ -178,23 +178,27 @@ def test_chooser():
     # one of those that aren't always live
     assert chooser.update(["b", "a", "d"], [certain, everyone]) == "d"
     assert chooser.update(["b", "c", "d"], [certain, everyone]) is None
-    # the user comes first, in the order of the list, but without going back and forth
-    assert chooser.update(["b", "c", "d"], [certain, everyone], ["x", "b", "c"]) == "b"
-    assert chooser.update(["x", "b", "c", "d"], [certain, everyone], ["x", "b", "c"]) is None
-    assert chooser.update(["x", "b", "c", "d"], [certain, everyone], ["x", "c"]) == "x"
+    # the user comes first, but only with something that's live
+    assert chooser.update(["b", "c", "d"], [certain, everyone], "x") is None and chooser.current == "d"
+    assert chooser.update(["x", "b", "c", "d"], [certain, everyone], "x") == "x"
+    assert chooser.update(["b", "c", "x"], [certain, everyone], "x") is None
     chooser.skip()
-    assert chooser.update(["x", "b", "d"], [certain, everyone], ["x"]) == "d"
-    assert chooser.update(["x", "b"], [certain, everyone], ["x"]) == "b"
+    assert chooser.update(["x", "b", "d"], [certain, everyone], "x") == "d"
+    assert chooser.update(["x", "b"], [certain, everyone], "x") == "b"
+    # that one can be tried again on purpose
+    chooser.pick("x")
+    assert chooser.update(["x", "b"], [certain, everyone], "x") == "x"
     # nothing is left to watch
     assert chooser.update(["x", "b"], []) is None and chooser.current is None
 
 
 def test_state(tmp_path):
     path = tmp_path / "state.json"
-    state = State({"a": 12.34}, {"a": {1800}}, "corner", [Wanted("x", 60, 7.07), Wanted("y")])
-    state.save(path)
-    assert State.load(path) == State({"a": 12.3}, {"a": {1800}}, "corner", [Wanted("x", 60, 7.1), Wanted("y")])
-    assert Wanted("x", 1, 60).finished and not Wanted("x", 1, 59).finished and not Wanted("x", 0, 9999).finished
+    State({"a": 12.34}, {"a": {1800}}, "corner").save(path)
+    assert State.load(path) == State({"a": 12.3}, {"a": {1800}}, "corner")
+    # an older one also had a list of channels in there
+    path.write_text(json.dumps({**json.loads(path.read_text("utf8")), "wanted": [["x", 60, 7.1]]}), encoding="utf8")
+    assert State.load(path) == State({"a": 12.3}, {"a": {1800}}, "corner")
     # broken ones, and the one of the first version
     for broken in ("{", "[]", '{"seconds": 5}', '{"campaign_id": "x", "seconds": 5.0, "claimed": ["Hat"], "way": "hidden"}'):
         path.write_text(broken, encoding="utf8")
@@ -399,6 +403,7 @@ def test_browser_reads_the_login(server, browser, monkeypatch):
     assert browser.play(f"{server.url}/a", kick_browser.CORNER) is True
     assert browser.read_login() is None and browser._find_process() is None
     assert browser.play(f"{server.url}/login", kick_browser.CORNER) is True
+    browser.close()
     server.asked.clear()
     assert browser.read_login() == "12|made-up" and browser._find_process() is None
     # no website was open in the meantime
@@ -446,7 +451,7 @@ class App:
         self.did: list[str] = []
         self.marks: list[bool] = []
         self.live: list[str] = ["a", "b"]
-        self.login: str | Exception | None = "made-up secret"
+        self.saved: str | Exception | None = "made-up secret"
         self.campaigns: list[Campaign] | Exception = [campaign()] if campaigns is None else campaigns
         self.progress: dict[str, Progress] | Exception = {"now": Progress(600)}
         self.stops: set[tuple[str, str]] = set()
@@ -459,7 +464,7 @@ class App:
         self.browser = SimpleNamespace(
             ready=ready, play=self.play, is_minimized=lambda: self.minimized,
             is_receiving=lambda: self.receiving, sign_in=self.sign_in,
-            read_login=lambda: self.answer("login", self.login),
+            read_login=lambda: self.answer("login", self.saved),
             quality_folder=tmp_path / "160p", has_quality=lambda: self.quality,
             prepare_quality=lambda: self.did.append("prepare"), hand_over=self.hand_over,
             delete=lambda: self.did.append("delete"), close=lambda timeout=15: self.did.append("close"),
@@ -477,12 +482,15 @@ class App:
 
     def open(self):
         self.root = tk.Tk()
-        parts = [ttk.Frame(self.root) for _ in range(4)]
+        card, side, footer, settings = parts = [ttk.Frame(self.root) for _ in range(4)]
         for part in parts:
             part.grid()
+        section = Section(settings, "Kick")
+        self.account = Account(section, "Kick", "sure?", lambda: self.tab.sign_in(), lambda: self.tab.sign_out())
+        section.add_widget(self.account)
         self.tab = kick_tab.KickTab(
-            *parts, self.path, lambda percentage, ready: self.marks.append(ready), self.inventory.append,
-            self.pictures.append,
+            card, side, footer, self.account, section, self.path,
+            lambda percentage, ready: self.marks.append(ready), self.inventory.append, self.pictures.append,
         )
         self.tab._watch = Stopwatch(lambda: self.now)
         self.tab._fetch = self.fetch
@@ -547,12 +555,6 @@ class App:
     def seconds(self, id_="now"):
         return self.tab._state.seconds[id_]
 
-    def add(self, name, minutes=0):
-        self.tab._wanted_name.insert(0, name)
-        self.tab._wanted_minutes.delete(0, "end")
-        self.tab._wanted_minutes.insert(0, minutes)
-        self.tab.add_wanted()
-
     @property
     def message(self):
         return self.tab._card.message
@@ -575,13 +577,17 @@ class App:
     def lamps(self):
         return [lamp.label.cget("text") for lamp in (self.tab._login_lamp, self.tab._stream_lamp)]
 
-    def watched(self, name):
-        return next(row.cells[1].text for row in self.tab._wanted.rows if row.text == name)
-
     @property
     def buttons(self):
         tab = self.tab
         return [str(button.cget("state")) for button in (tab._sign_in, tab._start, tab._stop)]
+
+    @property
+    def login(self):
+        """What the settings say about it, and the button that's next to that"""
+        shown = [button for button in (self.account.sign_in, self.account.sign_out) if button.winfo_manager()]
+        assert len(shown) == 1
+        return self.account.text.text, str(shown[0].cget("text")), str(shown[0].cget("state"))
 
 
 def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
@@ -654,7 +660,7 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     # it says the same as before, even though it hasn't asked Kick this time
     assert app.watching == "アイドル" and "全部受け取りました" in app.message
     assert app.tab._card.title.text == "全部見終わりました" and not app.tab._card.detail.cget("text")
-    assert app.lamps == ["Kick ログイン保存済み", "配信は開いていません"]
+    assert app.lamps == ["Kick ログイン済み", "配信は開いていません"]
     app.close()
     # the login isn't written down anywhere
     assert "secret" not in caplog.text and "opening a (hidden)" in caplog.text
@@ -688,49 +694,6 @@ def test_certain_streamers(tmp_path, monkeypatch):
     app.live = ["a", "b"]
     app.pass_time(600, "now")
     assert [what for what in app.did_now() if what != CLAIM_URL] == ["a hidden"]
-    app.close()
-
-
-def test_channels_of_the_user(tmp_path, monkeypatch):
-    app = App(tmp_path, monkeypatch)
-    app.pass_time(1)
-    app.did_now()
-    app.add("not a name")
-    problem = app.tab._wanted_problem
-    assert "名前か" in problem.text and problem.winfo_manager() and not app.tab._state.wanted
-    # not live yet
-    app.tab._wanted_name.delete(0, "end")
-    app.add("https://kick.com/Friend", 10)
-    app.add("b")
-    app.add("later", "x")
-    assert not problem.winfo_manager()
-    assert [(item.name, item.minutes) for item in app.tab._state.wanted] == [("friend", 10), ("b", 0), ("later", 0)]
-    assert app.did_now() == ["b hidden"]
-    app.live = ["a", "b", "friend"]
-    app.pass_time(300, "now")
-    # it stays with the one it has, until the user wants something else
-    assert not app.did_now()
-    app.tab.remove_wanted("b")
-    assert app.did_now() == ["friend hidden"]
-    app.tab.raise_wanted("later")
-    assert [item.name for item in app.tab._state.wanted] == ["later", "friend"] and not app.did_now()
-    # nothing can be before the first one
-    app.tab.raise_wanted("later")
-    assert [row.text for row in app.tab._wanted.rows] == ["later", "friend"]
-    app.pass_time(599, "now")
-    assert app.watched("friend") == "0:09"
-    # that was long enough, but there's no reason to leave
-    app.pass_time(400, "now")
-    assert app.watched("friend").endswith("✔") and not app.did_now()
-    app.live = ["a", "friend", "later"]
-    app.pass_time(300, "now")
-    assert [what for what in app.did_now() if what != CLAIM_URL] == ["later hidden"]
-    # it's still there the next time
-    app.close()
-    app.did_now()
-    app.open()
-    app.pass_time(1)
-    assert app.did_now()[2:] == ["later hidden"] and [row.text for row in app.tab._wanted.rows] == ["later", "friend"]
     app.close()
 
 
@@ -819,30 +782,66 @@ def test_logging_in(tmp_path, monkeypatch):
     app = App(tmp_path, monkeypatch, ready=False)
     app.pass_time(400)
     assert app.did_now() == ["campaigns"] and app.buttons == ["normal", "disabled", "disabled"]
+    assert app.login == ("ログインしていません", "ログイン", "normal")
     # it says how it works, and what could happen
-    assert app.lamps[0] == "Kick 未ログイン" and kick_tab.WARNING in app.tab._help.text and app.tab._help.winfo_manager()
+    assert app.watching == "ログインしていません" and app.lamps[0] == "Kick ログインしていません"
+    assert KICK_WARNING in app.tab._help.text and app.tab._help.winfo_manager()
     app.agree = False
-    app.tab.sign_in()
+    app.account.sign_in.invoke()
     assert not app.did_now()
     # the user has closed it without logging in
-    app.agree, app.login = True, None
-    app.tab.sign_in()
-    assert app.did_now() == ["sign_in", "login"] and "ログインしていません" in app.message
+    app.agree, app.saved = True, None
+    app.account.sign_in.invoke()
+    assert app.did_now() == ["sign_in", "login"] and "ログインが見つかりません" in app.message
     assert app.buttons == ["normal", "normal", "disabled"] and app.tab._chooser is None
-    app.login = BrowserError("made up")
+    assert app.login == ("ログインしていません", "ログイン", "normal")
+    app.saved = BrowserError("made up")
     app.tab.start()
     assert app.did_now() == ["login"] and app.message == "made up" and app.tab._chooser is None
-    app.login = "made-up secret"
+    app.saved = "made-up secret"
     app.tab.sign_in()
     assert app.did_now() == ["sign_in", "login", "a hidden"] and app.buttons == ["disabled", "disabled", "normal"]
     assert app.lamps[0] == "Kick ログイン済み" and not app.tab._help.winfo_manager()
-    app.tab.stop()
+    app.close()
+
+
+def test_logging_out(tmp_path, monkeypatch):
+    app = App(tmp_path, monkeypatch)
+    app.pass_time(10)
+    assert app.login == ("ログイン済み", "ログアウト", "normal") and app.tab._watch.running
+    app.did_now()
     app.agree = False
-    app.tab.sign_out()
-    assert app.did_now() == ["close"]
+    app.account.sign_out.invoke()
+    assert not app.did_now() and app.watching == "a を視聴中"
+    # it can be done at any time, and nothing goes on without a login
     app.agree = True
-    app.tab.sign_out()
-    assert app.did_now() == ["delete"] and app.tab._token is None
+    app.browser.delete = lambda: (app.did.append("delete"), setattr(app.browser, "ready", False))[0]
+    app.account.sign_out.invoke()
+    assert app.did_now() == ["delete"] and app.tab._token is None and not app.tab._watch.running
+    assert app.login == ("ログインしていません", "ログイン", "normal") and app.watching == "ログインしていません"
+    app.pass_time(kick_tab.CHECK_INTERVAL + 5)
+    assert not app.did_now() and app.buttons == ["normal", "disabled", "disabled"]
+    app.close()
+
+
+def test_login_belongs_to_the_user(tmp_path, monkeypatch):
+    """There's nothing to press for as long as they have the browser."""
+    app = App(tmp_path, monkeypatch, ready=False)
+    app.pass_time(1)
+    planned: list = []
+    app.tab._fetch = lambda func, callback: planned.append((func, callback))
+    app.tab.sign_in()
+    assert app.login == ("ログイン中...", "ログイン", "disabled") and app.watching == "ログイン中..."
+    assert "閉じてください" in app.message and app.buttons == ["disabled", "disabled", "disabled"]
+    app.tab._fetch = app.fetch
+    for func, callback in planned:
+        app.fetch(func, callback)
+    assert app.login == ("ログイン済み", "ログアウト", "normal")
+    # adding the extension is something else
+    app.tab._fetch = lambda func, callback: None
+    app.tab.add_quality()
+    assert app.login == ("ログイン済み", "ログアウト", "disabled")
+    app.tab._fetch = app.fetch
     app.close()
 
 

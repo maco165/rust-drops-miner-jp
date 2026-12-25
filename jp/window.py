@@ -23,9 +23,11 @@ from translate import _
 from compact import CompactView
 from taskbar import TaskbarProgress
 from pages import About, InventoryPage, SettingsPage
-from texts import ALL_CLAIMED, CLAIMED, FINISHED, NOTHING, NO_CAMPAIGNS, time_left
+from texts import ALL_CLAIMED, CLAIMED, FINISHED, NOTHING, NO_CAMPAIGNS, TWITCH_HELP, time_left
 from constants import WS_TOPICS_LIMIT, State
-from widgets import Cell, Lamp, PlatformSwitch, ProgressCard, Row, Scroll, StreamList, make_footer
+from widgets import (
+    Account, Cell, Lamp, PlatformSwitch, ProgressCard, Row, Scroll, StreamList, make_footer, make_help, set_shown
+)
 if sys.platform == "win32":
     import winreg
     from kick_tab import KickTab
@@ -54,28 +56,27 @@ def build(manager: gui.GUIManager) -> None:
     manager.taskbar = TaskbarProgress(manager)
 
     # the numbers of the pages are the same as in the original application
-    home = look.frame(pages.body, "Plate")
+    home, inventory, settings = (look.frame(pages.body, "Plate") for _i in range(3))
     pages.add_tab(home, name="Twitch", platform=True)
+    pages.add_tab(inventory, name=_("gui", "tabs", "inventory"))
+    pages.add_tab(settings, name=_("gui", "tabs", "settings"))
+    manager.kick = None
+    manager.settings = SettingsPage(manager, spare, settings)
+    accounts = manager.settings.accounts
+    manager.help = About(manager, spare, manager.settings.about, accounts["Twitch"])
+    manager.inv = InventoryPage(manager, inventory)
+
     card, side = make_home(home, look, "Twitch")
     footer = make_footer(side)
     manager.output = output = Output(manager, pages.body, home, side)
     progress_card = ProgressCard(card, "Twitch")
     manager.status = Status(progress_card, footer)
-    manager.login = Login(manager, spare, progress_card, footer)
     manager.websockets = Connections(footer)
     manager.progress = Progress(manager, spare, progress_card)
     manager.channels = Channels(manager, side)
+    manager.login = Login(manager, spare, progress_card, side, footer, accounts["Twitch"])
     manager.compact = CompactView(manager, frame, pages.buttons)
 
-    page = look.frame(pages.body, "Plate")
-    pages.add_tab(page, name=_("gui", "tabs", "inventory"))
-    manager.inv = InventoryPage(manager, page)
-    page = look.frame(pages.body, "Plate")
-    pages.add_tab(page, name=_("gui", "tabs", "settings"))
-    manager.settings = SettingsPage(manager, spare, page)
-    manager.help = About(manager, spare, manager.settings.about)
-
-    manager.kick = None
     if sys.platform == "win32":
         kick = look.frame(pages.body, "Plate")
         pages.add_tab(kick, name="Kick", platform=True)
@@ -84,7 +85,7 @@ def build(manager: gui.GUIManager) -> None:
         output.add_side(kick, side)
         manager.status.add_version(footer)
         manager.kick = KickTab(
-            card, side, footer, manager.settings.kick, Path(gui.WORKING_DIR, "kick"),
+            card, side, footer, accounts["Kick"], manager.settings.kick, Path(gui.WORKING_DIR, "kick"),
             partial(pages.switch.set, "Kick"), manager.inv.show_kick, manager.inv.show_kick_pictures,
         )
     pages.show(home)
@@ -253,26 +254,47 @@ class Status:
 
 class Login(gui.LoginForm):
     def __init__(
-        self, manager: gui.GUIManager, spare: ttk.Frame, card: ProgressCard, footer: ttk.Frame
+        self, manager: gui.GUIManager, spare: ttk.Frame, card: ProgressCard, side: ttk.Frame, footer: ttk.Frame,
+        account: Account,
     ) -> None:
         self._card = card
+        self._account = account
         self._lamp = Lamp(footer, 0)
+        self._help = make_help(side, TWITCH_HELP)
+        # what the first line on the card says about the login, and what it said before
+        self._line, self._before = '', ''
         super().__init__(manager, ttk.Frame(spare))
-        self._button = card.add_button(
-            _("gui", "login", "button"), command=self._confirm.set, state="disabled"
-        )
+        self._button = card.add_button(_("gui", "login", "button"), command=self.press, state="disabled")
+        # there's usually one from the last time, and that's what it looks for first
+        self.update(_("gui", "login", "logging_in"), None)
+
+    def press(self) -> None:
+        self._confirm.set()
 
     async def wait_for_login_press(self) -> None:
         # it's only there when there's something to press
         self._card.show_buttons(self._button)
+        self._account.sign_in.config(state="normal")
         try:
             await super().wait_for_login_press()
         finally:
             self._card.show_buttons()
+            self._account.sign_in.config(state="disabled")
 
     def update(self, status: str, user_id: int | None) -> None:
         super().update(status, user_id)
-        self._lamp.set(f"Twitch {status}", user_id is not None)
+        signed_in, line = user_id is not None, self._manager.status
+        self._lamp.set(f"Twitch {status}", signed_in)
+        self._account.show(status, signed_in=signed_in)
+        set_shown(self._help, status == _("gui", "login", "logged_out"))
+        if not signed_in:
+            if line.text != self._line:
+                self._before = line.text
+            line.update(status)
+            self._line = line.text
+        elif line.text == self._line:
+            # it goes on with whatever it was doing
+            line.update(self._before)
 
 
 class Connections:

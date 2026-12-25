@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 from tkinter.font import Font, nametofont
 from dataclasses import dataclass, field
-from typing import Any, Union, Tuple, TYPE_CHECKING
+from typing import Any, Union, Tuple, TypeVar, TYPE_CHECKING
 
 from PIL.ImageTk import PhotoImage
 
@@ -19,6 +19,8 @@ from look import ICON_SIZE, KINDS, SURFACES, Paint, Tip, get_look
 if TYPE_CHECKING:
     from collections import abc
 
+
+Widget = TypeVar("Widget", bound=ttk.Widget)
 
 GAP = 12  # between an icon and its text
 WHEEL_STEP = 48  # pixels
@@ -127,30 +129,6 @@ class Scroll(ttk.Scrollbar):
             self.place(**self._where)
             self.lift()
         super().set(first, last)
-
-
-class Field(ttk.Entry):
-    """Shows a hint for as long as it's empty."""
-
-    def __init__(self, master: tk.Misc, surface: str, hint: str, **options: Any) -> None:
-        look = get_look(master)
-        self._text = tk.StringVar(master)
-        super().__init__(
-            master, style=f"{surface}.TEntry", font=look.fonts["text"], textvariable=self._text, **options
-        )
-        self._hint = look.label(self, surface, hint, role="Hint")
-        self._hint.bind("<ButtonPress-1>", lambda event: self.focus_set())
-        self._right = options.get("justify") == "right"
-        self._text.trace_add("write", lambda *args: self._update())
-        self._update()
-
-    def _update(self) -> None:
-        if self._text.get():
-            self._hint.place_forget()
-        elif self._right:
-            self._hint.place(relx=1, x=-16, rely=0.5, anchor="e")
-        else:
-            self._hint.place(x=16, rely=0.5, anchor="w")
 
 
 class ChoiceBox(ttk.Combobox):
@@ -769,9 +747,128 @@ class StreamList(RowList):
         return Row(name, color="muted", height=44, cells=(Cell(reason, "muted"), count))
 
 
+def make_help(side: ttk.Frame, text: str) -> LongLabel:
+    """That's in the same place as the list, for as long as there's nothing on it."""
+    label = LongLabel(side, text, style="Muted.Plate.TLabel")
+    label.grid(column=0, row=2, sticky="new", padx=12, pady=8)
+    label.lift()
+    return label
+
+
 def make_footer(side: ttk.Frame) -> ttk.Frame:
     """There's space for two lamps, and for the version on the other side."""
     footer = get_look(side).frame(side, "Plate", padding=(12, 0))
     footer.grid(column=0, row=4, sticky="ew", pady=(16, 0))
     footer.columnconfigure(2, weight=1)
     return footer
+
+
+################
+# SETTINGS     #
+################
+
+
+class Section(ttk.Frame):
+    """Settings that belong together. There's a thin line in front of all but the first one."""
+
+    def __init__(self, master: ttk.Frame, title: str) -> None:
+        super().__init__(master, style="Plate.TFrame")
+        self.columnconfigure(0, weight=1)
+        row = master.grid_size()[1]
+        self.grid(column=0, row=row, sticky="ew")
+        if row:
+            self.add_widget(ttk.Frame(self, style="Line.TFrame", height=1), pady=(16, 20))
+        self.add_widget(get_look(master).label(self, "Plate", title, font="section"), pady=(0, 4))
+
+    def add(self, title: str, text: str = '') -> Option:
+        option = Option(self, title, text)
+        self.add_widget(option)
+        return option
+
+    def add_note(self, text: str, *, role: str = "Muted", space: tuple[int, int] = (4, 0)) -> None:
+        self.add_widget(
+            LongLabel(self, text, style=f"{role}.Plate.TLabel", font=get_look(self).fonts["small"]), pady=space
+        )
+
+    def add_widget(self, widget: ttk.Widget, **options: Any) -> None:
+        widget.grid(column=0, row=self.grid_size()[1], sticky="ew", **options)
+
+    def add_switch(
+        self, title: str, text: str, variable: tk.IntVar, command: abc.Callable[[], Any]
+    ) -> ttk.Checkbutton:
+        option = self.add(title, text)
+        # it doesn't show its text, but that's still what it's called
+        switch = option.put(ttk.Checkbutton(
+            option, text=title, variable=variable, command=command, style="Switch.Plate.TCheckbutton"
+        ))
+
+        def toggle(event: tk.Event[ttk.Widget]) -> None:
+            if 0 <= event.x < event.widget.winfo_width() and 0 <= event.y < event.widget.winfo_height():
+                switch.invoke()
+
+        # the texts are a lot easier to hit
+        for widget in (option, option.title, option.text):
+            widget.bind("<ButtonRelease-1>", toggle, True)
+        return switch
+
+
+class Option(ttk.Frame):
+    """What it's called, what it does, and whatever changes it on the right side"""
+
+    def __init__(self, master: tk.Misc, title: str, text: str = '') -> None:
+        super().__init__(master, style="Plate.TFrame", padding=(0, 8))
+        look = get_look(master)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.title = look.label(self, "Plate", title)
+        self.title.grid(column=0, row=0)
+        self.text = LongLabel(self, style="Muted.Plate.TLabel", font=look.fonts["small"])
+        self.text.grid(column=0, row=1, sticky="new")
+        self.set(text)
+
+    def set(self, text: str) -> None:
+        self.text.set(text)
+        set_shown(self.text, bool(text))
+        # both lines are in the middle of what's next to them, and so is a single one
+        self.rowconfigure(1, weight=1 if text else 0)
+        self.title.grid(sticky="sw" if text else "w")
+
+    def put(self, widget: Widget, column: int = 1) -> Widget:
+        widget.grid(column=column, row=0, rowspan=2, padx=(GAP, 0), sticky="e")
+        return widget
+
+
+class Account(Option):
+    """
+    A login, and taking it back. It's the same for both platforms, no matter how different that is behind it.
+    """
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        platform: str,
+        # it's asked before the login gets lost
+        question: str,
+        sign_in: abc.Callable[[], Any],
+        sign_out: abc.Callable[[], Any],
+    ) -> None:
+        super().__init__(master, platform)
+        look = get_look(master)
+        self._platform, self._question, self._sign_out = platform, question, sign_out
+        self.title.config(image=look.icon("square", platform.lower()), compound="left")
+        self.sign_in = self.put(
+            look.button(self, "Plate", _("gui", "login", "button"), kind="Primary", command=sign_in)
+        )
+        self.sign_out = self.put(
+            look.button(self, "Plate", _("gui", "help", "invalidate", "button"), command=self._ask)
+        )
+        self.show('', signed_in=False)
+
+    def show(self, status: str, *, signed_in: bool) -> None:
+        self.set(status)
+        set_shown(self.sign_in, not signed_in)
+        set_shown(self.sign_out, signed_in)
+
+    def _ask(self) -> None:
+        if messagebox.askokcancel(self._platform, self._question, parent=self.winfo_toplevel()):
+            self._sign_out()

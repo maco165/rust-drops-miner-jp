@@ -207,7 +207,9 @@ def test_browser_does_not_stay_logged_in(tmp_path, monkeypatch, problem):
     )
     client = MagicMock(_client_type=ClientType.ANDROID_APP)
     client.gui.coro_unless_closed = lambda coro: coro
-    client.gui.login.wait_for_login_press = lambda: asyncio.sleep(60)
+    # the first one opens the browser, and the next one would be for trying it again
+    presses = iter([0])
+    client.gui.login.wait_for_login_press = lambda: asyncio.sleep(next(presses, 60))
 
     async def main():
         return await twitch._AuthState(client)._browser_login()

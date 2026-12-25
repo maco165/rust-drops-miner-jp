@@ -240,24 +240,6 @@ def fetch_progress(token: str) -> dict[str, Progress]:
     return parse_progress(_fetch(PROGRESS_URL, token))
 
 
-@dataclass
-class Wanted:
-    """A channel that the user has asked for."""
-    name: str
-    minutes: int = 0  # for as long as it's live, if there are none
-    seconds: float = 0  # watched so far
-
-    @property
-    def finished(self) -> bool:
-        return 0 < self.minutes * 60 <= self.seconds
-
-
-def parse_channel(text: str) -> str | None:
-    """Accepts a name or an address."""
-    match = re.fullmatch(r"(?:(?:https?://)?(?:www\.)?kick\.com/)?@?([\w-]{1,50})/?(?:\?.*)?", text.strip(), re.ASCII)
-    return match[1].lower() if match is not None else None
-
-
 @dataclass(frozen=True)
 class RewardState:
     name: str
@@ -287,14 +269,14 @@ class Chooser:
         self._skipped: set[str] = set()
 
     def update(
-        self, live: list[str], campaigns: abc.Iterable[Campaign], wanted: abc.Iterable[str] = ()
+        self, live: list[str], campaigns: abc.Iterable[Campaign], picked: str | None = None
     ) -> str | None:
         """
         Returns the channel that has to be opened now, if there is one. Only what isn't finished counts.
-        What the user has asked for comes first, and after that, one campaign after the other.
+        What the user has picked comes first, and after that, one campaign after the other.
         """
         good = [name for name in live if name not in self._skipped]
-        groups = [[name for name in wanted if name in good]]
+        groups = [[name for name in good if name == picked]]
         groups += [[name for name in good if campaign.counts(name)] for campaign in campaigns]
         best = next((group for group in groups if group), [])
         if self.current in best:
@@ -308,7 +290,7 @@ class Chooser:
             self.current = None
 
     def pick(self, name: str) -> None:
-        """Lets the next update choose this one, if it's the first one that's wanted."""
+        """Lets the next update choose this one, if it's told about it."""
         self._skipped.discard(name)
         self.current = None
 
@@ -366,7 +348,6 @@ class State:
     claimed: dict[str, set[int]] = field(default_factory=dict)
     # of showing a stream
     way: str = ''
-    wanted: list[Wanted] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path) -> State:
@@ -376,11 +357,6 @@ class State:
                 {str(key): max(0.0, float(value)) for key, value in data["seconds"].items()},
                 {str(key): {int(value) for value in values} for key, values in data["claimed"].items()},
                 str(data["way"]),
-                [
-                    Wanted(channel, max(0, int(minutes)), max(0.0, float(seconds)))
-                    for name, minutes, seconds in data["wanted"]
-                    if (channel := parse_channel(name)) is not None
-                ],
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return cls()
@@ -391,6 +367,5 @@ class State:
             "seconds": {key: round(value, 1) for key, value in self.seconds.items()},
             "claimed": {key: sorted(values) for key, values in self.claimed.items()},
             "way": self.way,
-            "wanted": [[item.name, item.minutes, round(item.seconds, 1)] for item in self.wanted],
         }, ensure_ascii=False, indent=4), encoding="utf8")
         new_path.replace(path)

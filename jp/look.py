@@ -215,6 +215,7 @@ class Look:
             ):
                 style.configure(f"{role}{surface}.TLabel", background=background, foreground=colors[color])
         style.configure("Link.TLabel", font=self.fonts["link"], foreground=colors["focus"])
+        style.configure("Line.TFrame", background=self.mix(("ink", 0.12), "Plate"))
         root.configure(background=colors["plate"])
         # these aren't a part of the styles, and only what's created later on gets to know about them
         for pattern, color in (
@@ -284,14 +285,14 @@ class Look:
         style.layout(name, [("Checkbutton.padding", {"sticky": "nsew", "children": [
             (box, {"side": "left", "sticky": ''}), ("Checkbutton.label", {"side": "left", "sticky": "nsew"}),
         ]})])
-        # a switch behind it
+        # a switch, and its text is somewhere else
         switch = self._make_element(
             f"{surface}.switch", self._switch_image(surface, False),
             ("selected", "focus", self._switch_image(surface, True, True)), ("focus", self._switch_image(surface, False, True)),
             ("selected", self._switch_image(surface, True)), border=(0, 0),
         )
         style.layout(f"Switch.{name}", [("Checkbutton.padding", {"sticky": "nsew", "children": [
-            (switch, {"side": "right", "sticky": ''}), ("Checkbutton.label", {"side": "left", "sticky": "nsew"}),
+            (switch, {"sticky": ''}),
         ]})])
 
         def paint() -> None:
@@ -361,7 +362,6 @@ class Look:
                 style.configure(name, background=self.mix(SURFACES[surface], surface), foreground=colors["ink"])
                 style.map(name, foreground=[("disabled", text)], background=[], fieldbackground=[])
             style.configure(entry, padding=(16, 9))
-            style.configure(f"Hint.{surface}.TLabel", background=self.mix(FIELD, surface), foreground=colors["muted"])
             style.configure(box, padding=(16, 9, 10, 9))
             # what's chosen isn't text that's about to be copied
             style.map(

@@ -140,6 +140,10 @@ class _AuthState:
         # the login can't be seen from the tray, or in the compact view
         self._twitch.gui.grab_attention(sound=False)
         while True:
+            # the browser only opens once the user has asked for it
+            login_form.update(_("gui", "login", "logged_out"), None)
+            await coro_unless_closed(login_form.wait_for_login_press())
+            login_form.update(_("gui", "login", "logging_in"), None)
             gui_print(_("login", "browser", "startup"))
             # login_data = await login_form.ask_login()
             browser: zendriver.Browser | None = None
@@ -202,7 +206,6 @@ class _AuthState:
                         if message is not None:
                             gui_print(message, error=True)
                     browser = None
-            await coro_unless_closed(login_form.wait_for_login_press())
 
     async def _oauth_login(self) -> str:
         login_form: LoginForm = self._twitch.gui.login

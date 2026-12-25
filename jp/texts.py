@@ -12,6 +12,27 @@ ALL_CLAIMED = "いまある報酬は、全部受け取りました。新しい�
 NO_CAMPAIGNS = "いまは、{} の Rust の Drops はありません。新しいものが出たら、自動で始めます。"
 CLAIMED = "受け取り済み"
 CLAIM_URL = "https://kick.com/drops/inventory"
+# in place of the streams, for as long as nobody is logged in
+TWITCH_HELP = (
+    "ログインすると、次からは開くだけで始まります。「ログイン」を押すと、Twitch にログインするためのブラウザが開きます。"
+    "報酬は、自動で受け取ります。"
+)
+KICK_HELP = (
+    "ログインすると、次からは開くだけで始まります。はじめの 15 秒ほどは、右下に小さな窓が出ます。"
+    "報酬の時間になると、受け取りのページをいつものブラウザで開くので、「受け取る」を押してください。"
+)
+KICK_WARNING = "Kick の規約は自動のアクセスを禁じているので、アカウントが停止されるおそれがあります。"
+# before taking the login back
+TWITCH_SIGN_OUT = """\
+Twitch からログアウトしますか?
+
+・このパソコンに保存したログイン情報を消します
+・Twitch の側でも、このアプリのログインを取り消します"""
+KICK_SIGN_OUT = """\
+Kick からログアウトしますか?
+
+・専用の Chrome に保存したログイン情報を消します。「Kick 160p」は残ります
+・Kick の側では、取り消されません"""
 
 
 def time_left(starts_at: datetime, ends_at: datetime, now: datetime) -> str:

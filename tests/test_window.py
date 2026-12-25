@@ -43,6 +43,9 @@ def settle(widget: tk.Misc) -> None:
 
 @pytest.fixture
 def run(tmp_path, monkeypatch) -> abc.Callable[..., None]:
+    problems: list[BaseException] = []
+    # the application only writes these down
+    monkeypatch.setattr(tk.Tk, "report_callback_exception", lambda self, kind, problem, trace: problems.append(problem))
     monkeypatch.setattr(settings_module, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(gui, "WORKING_DIR", tmp_path)
     _.set_language("日本語")
@@ -63,6 +66,7 @@ def run(tmp_path, monkeypatch) -> abc.Callable[..., None]:
                 manager.close_window()
 
         asyncio.run(main())
+        assert not problems
 
     yield runner
     _.set_language("English")
@@ -314,19 +318,6 @@ def test_wide_button_goes_below_a_long_name(root):
         assert table._tops == [0, height, height + 36] and table.winfo_height() == height + 36
 
 
-def test_field_with_a_hint(root):
-    field = widgets.Field(root, "Plate", "hint")
-    field.pack()
-    settle(root)
-    assert field.get() == '' and field._hint.winfo_ismapped()
-    field.insert(0, "text")
-    settle(root)
-    assert field.get() == "text" and not field._hint.winfo_ismapped()
-    field.delete(0, "end")
-    settle(root)
-    assert field._hint.winfo_ismapped()
-
-
 ##############
 # THE WINDOW #
 ##############
@@ -542,16 +533,78 @@ def test_login_button_is_only_there_when_needed(run):
         button, label = login._button, login._lamp.label
         login.update(_("gui", "login", "logging_in"), None)
         assert not button.winfo_manager() and label.cget("text") == "Twitch ログイン中..."
-        waiting = asyncio.create_task(login.wait_for_login_press())
-        await asyncio.sleep(0.01)
-        # the message in the output says to press this one
-        assert button.winfo_manager() and button.cget("text") == "ログイン" and button.instate(["!disabled"])
-        button.invoke()
-        await waiting
-        assert not button.winfo_manager()
+        login.update(_("gui", "login", "logged_out"), None)
+        assert manager.status.text == "ログインしていません"
+        settle(manager._root)
+        # the list that's in the same place is behind it
+        text = login._help
+        assert manager._root.winfo_containing(text.winfo_rootx() + 5, text.winfo_rooty() + 5) is text
+        account = manager.settings.accounts["Twitch"]
+        # there's one on the page for Twitch, and one in the settings
+        for press in (button, account.sign_in):
+            waiting = asyncio.create_task(login.wait_for_login_press())
+            await asyncio.sleep(0.01)
+            assert button.winfo_manager() and account.sign_in.winfo_manager()
+            for one in (button, account.sign_in):
+                assert one.cget("text") == "ログイン" and one.instate(["!disabled"])
+            press.invoke()
+            await waiting
+            assert not button.winfo_manager() and account.sign_in.instate(["disabled"])
         login.update(_("gui", "login", "logged_in"), 123456)
+        assert not login._help.winfo_manager() and manager.status.text == ""
         # the ID isn't something to have on every screenshot
         assert label.cget("text") == "Twitch ログイン済み"
+
+    run(check)
+
+
+def test_checking_the_login_again_changes_nothing(run):
+    """That happens now and then, in the middle of watching something."""
+    async def check(manager: gui.GUIManager) -> None:
+        login, status = manager.login, manager.status
+        login.update(_("gui", "login", "logged_in"), 123456)
+        status.update("channel_1 を視聴中")
+        login.update(_("gui", "login", "logging_in"), None)
+        login.update(_("gui", "login", "logged_out"), None)
+        assert status.text == "ログインしていません"
+        login.update(_("gui", "login", "logged_in"), 123456)
+        assert status.text == "channel_1 を視聴中"
+        # something else has happened in the meantime, so that's what's true now
+        login.update(_("gui", "login", "logging_in"), None)
+        status.update("アイドル")
+        login.update(_("gui", "login", "logged_in"), 123456)
+        assert status.text == "アイドル"
+
+    run(check)
+
+
+def test_logins_are_the_same_for_both(run, monkeypatch):
+    asked: list[str] = []
+    answers: list[bool] = []
+    monkeypatch.setattr(widgets.messagebox, "askokcancel", lambda title, text, **options: (asked.append(text), answers.pop())[1])
+
+    async def check(manager: gui.GUIManager) -> None:
+        accounts, did = manager.settings.accounts, []
+        assert list(accounts) == (["Twitch", "Kick"] if manager.kick is not None else ["Twitch"])
+        manager.help.invalidate_token = lambda: did.append("Twitch")
+        if manager.kick is not None:
+            manager.kick.sign_out = lambda: did.append("Kick")
+        show(manager, SETTINGS)
+        for name, account in accounts.items():
+            texts = []
+            for status, signed_in in ((_("gui", "login", "logged_out"), False), (_("gui", "login", "logged_in"), True)):
+                account.show(status, signed_in=signed_in)
+                settle(manager._root)
+                shown = [button for button in (account.sign_in, account.sign_out) if button.winfo_ismapped()]
+                texts.append((account.text.text, *(button.cget("text") for button in shown)))
+            assert texts == [("ログインしていません", "ログイン"), ("ログイン済み", "ログアウト")]
+            account.sign_out.config(state="normal")
+            # nothing gets lost by accident
+            answers[:] = [True, False]
+            account.sign_out.invoke()
+            assert name not in did and asked[-1].startswith(f"{name} からログアウトしますか?")
+            account.sign_out.invoke()
+            assert did[-1] == name
 
     run(check)
 
@@ -742,17 +795,94 @@ def test_settings(run, monkeypatch):
                 before = getattr(settings, name)
                 boxes[text].invoke()
                 assert getattr(settings, name) is not before
-        assert "自動起動" in boxes and "トレイに自動起動" in boxes or not gui.HAS_TRAY
+        # the texts next to a switch are a part of it, but only if the mouse is still there
+        option = boxes["起動時に小さく表示"].master
+        for widget in (option, option.title, option.text):
+            before = settings.compact
+            click(widget, (0, 0, widget.winfo_width(), widget.winfo_height()))
+            assert settings.compact is not before
+            widget.event_generate("<ButtonRelease-1>", x=-5, y=5)
+            assert settings.compact is not before
         # nothing is typed in there yet, so that's only an example
         entry = manager.settings._proxy
         assert entry.get() == '' and not settings.proxy
         entry._focus_in(None)
         entry.insert("end", "localhost:8080")
         assert gui.proxy_validate(entry, settings) and str(settings.proxy) == "http://localhost:8080"
-        texts = [str(label.cget("text")) for label in find_all(page, "TLabel")]
-        assert "DevilXD" in texts and "この版 (非公式)：" in texts
-        button = manager.help._invalidate_button
-        assert button.winfo_ismapped() and button.instate(["disabled"])
+        texts = ' '.join(str(label.cget("text")) for label in find_all(page, "TLabel"))
+        assert "DevilXD" in texts and "非公式" in texts
+        # Twitch isn't logged in, so there's nothing to take back
+        assert manager.help._invalidate_button is manager.settings.accounts["Twitch"].sign_out
+        assert manager.help._invalidate_button.instate(["disabled"])
+
+    run(check)
+
+
+def test_order_of_the_settings(run):
+    async def check(manager: gui.GUIManager) -> None:
+        page = manager.tabs._pages[SETTINGS][0]
+        show(manager, SETTINGS)
+        labels = sorted(find_all(page, "TLabel"), key=lambda label: label.winfo_rooty())
+        fonts = manager.look.fonts
+        titles = [str(label.cget("text")) for label in labels if str(label.cget("font")) == str(fonts["section"])]
+        assert titles == ["アカウント", *(["Kick"] if manager.kick is not None else []), "起動と表示", "お知らせ", "詳細", "この版について"]
+        # every one of them has something that's called like that, and something to do on the right
+        for section in find_all(page, "TFrame"):
+            if isinstance(section, widgets.Option):
+                right = max(child.winfo_x() + child.winfo_width() for child in section.winfo_children())
+                assert right == section.winfo_width() and section.title.cget("text")
+
+    run(check)
+
+
+@pytest.mark.parametrize("way, expected", (("しない", (0, 0)), ("窓を開く", (1, 0)), ("トレイに入れる", (1, 1))))
+def test_starting_with_windows(run, monkeypatch, way, expected):
+    saved: list[tuple[int, int]] = []
+    monkeypatch.setattr(gui, "HAS_TRAY", True)
+    monkeypatch.setattr(gui.SettingsPanel, "_query_autostart", lambda self: bool(expected[0]))
+    monkeypatch.setattr(gui.SettingsPanel, "update_autostart", lambda self: saved.append(
+        tuple(self._vars[name].get() for name in ("autostart", "tray"))
+    ))
+
+    async def check(manager: gui.GUIManager) -> None:
+        box = manager.settings._autostart
+        # that's how it is already
+        assert box.get() == way
+        for other in box.cget("values"):
+            box.set(other)
+            box.event_generate("<<ComboboxSelected>>")
+        assert saved == [(0, 0), (1, 0), (1, 1)]
+
+    run(check, autostart_tray=bool(expected[1]))
+
+
+def test_reloading_is_for_both(run):
+    async def check(manager: gui.GUIManager) -> None:
+        loaded: list[str] = []
+        if manager.kick is not None:
+            manager.kick.load = lambda: loaded.append("Kick")
+        page = manager.tabs._pages[SETTINGS][0]
+        next(button for button in find_all(page, "TButton") if button.cget("text") == "再読み込み").invoke()
+        manager._twitch.change_state.assert_called_once_with(State.INVENTORY_FETCH)
+        assert loaded == (["Kick"] if manager.kick is not None else [])
+
+    run(check)
+
+
+def test_keyboard_reaches_everything(run):
+    async def check(manager: gui.GUIManager) -> None:
+        root, page = manager._root, manager.tabs._pages[SETTINGS][0]
+        show(manager, SETTINGS)
+        canvas = page.winfo_children()[0]
+        widgets_ = sorted(
+            (widget for kind in ("TButton", "TCheckbutton", "TCombobox", "TEntry") for widget in find_all(page, kind)
+             if widget.winfo_ismapped()), key=lambda widget: widget.winfo_rooty(),
+        )
+        for widget in (*widgets_, *reversed(widgets_)):
+            widget.focus_force()
+            settle(root)
+            top = widget.winfo_rooty() - canvas.winfo_rooty()
+            assert 0 <= top and top + widget.winfo_height() <= canvas.winfo_height(), widget
 
     run(check)
 
@@ -762,7 +892,8 @@ def test_scrolling_does_not_choose_another_language(run):
         page = manager.tabs._pages[SETTINGS][0]
         manager._root.geometry("{}x{}".format(*manager._root.minsize()))
         show(manager, SETTINGS)
-        canvas, box = page.winfo_children()[0], find_all(page, "TCombobox")[0]
+        canvas = page.winfo_children()[0]
+        box = next(box for box in find_all(page, "TCombobox") if box.get() == "日本語")
         assert canvas.yview()[1] < 1
         box.event_generate("<MouseWheel>", delta=-120)
         settle(manager._root)
