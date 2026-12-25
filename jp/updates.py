@@ -20,8 +20,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("TwitchDrops")
 
-API_URL = "https://api.github.com/repos/maco165/rust-drops-miner-jp/releases/latest"
+API_URL = "https://api.github.com/repos/maco165/rust-drops-miner-jp/releases?per_page=100"
 RELEASES_URL = "https://github.com/maco165/rust-drops-miner-jp/releases"
+# The main version is in there too, and it's the only one that GitHub calls the latest one. What belongs to this
+# build, and which version that is, can only be told from the names of the files.
+FILE_PATTERN = re.compile(r"Rust-Drops-Miner-JP-Kick-v([\d.]+)-.+", re.ASCII)
 CHECK_INTERVAL = timedelta(hours=24)
 # after a failure, for example when there's no network yet right after Windows has started
 RETRY_INTERVAL = timedelta(minutes=30)
@@ -49,9 +52,9 @@ def release_link(url: Any) -> str:
     return RELEASES_URL
 
 
-async def fetch_release(proxy: Any = None) -> dict[str, Any] | None:
+async def fetch_release(proxy: Any = None) -> tuple[str, str] | None:
     """
-    Returns the latest release, or None if there isn't any yet.
+    Returns the latest version and its page, or None if there isn't any yet.
     """
     # NOTE: this can't use the Twitch session, as nothing from there should be sent to GitHub
     async with aiohttp.ClientSession(
@@ -60,13 +63,17 @@ async def fetch_release(proxy: Any = None) -> dict[str, Any] | None:
         headers={"User-Agent": f"rust-drops-miner-jp/{JP_VERSION}"},
     ) as session:
         async with session.get(API_URL, proxy=proxy or None) as response:
-            if response.status == 404:
-                return None
             response.raise_for_status()
-            release = await response.json()
-    if not isinstance(release, dict) or not isinstance(release.get("tag_name"), str):
+            releases = await response.json()
+    if not isinstance(releases, list):
         raise ValueError("Unexpected response")
-    return release
+    found = [
+        (version, match[1], release_link(release.get("html_url")))
+        for release in releases for asset in release["assets"]
+        if (match := FILE_PATTERN.fullmatch(asset["name"])) is not None
+        and (version := parse_version(match[1])) is not None
+    ]
+    return max(found)[1:] if found else None
 
 
 async def check_release(twitch: Twitch, announced: set[str]) -> bool:
@@ -82,19 +89,18 @@ async def check_release(twitch: Twitch, announced: set[str]) -> bool:
     if release is None:
         logger.info("Update check: no releases yet")
         return True
-    tag: str = release["tag_name"]
-    latest, current = parse_version(tag), parse_version(JP_VERSION)
+    name, link = release
+    latest, current = parse_version(name), parse_version(JP_VERSION)
     if latest is None or current is None:
         logger.info("Update check: unknown version format")
         return True
     if latest <= current:
         twitch.gui.status.set_version("最新の版です")
         return True
-    text = f"新しい版 {tag.removeprefix('v')} があります"
-    link = release_link(release.get("html_url"))
+    text = f"新しい版 {name} があります"
     twitch.gui.status.set_version(text, link)
-    if tag not in announced:
-        announced.add(tag)
+    if name not in announced:
+        announced.add(name)
         twitch.print(f"{text}：{link}")
     return True
 

@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -19,19 +20,33 @@ from yarl import URL
 from aiohttp import web, test_utils
 
 import gui
+import pack
 import updates
 import upstream_status
 from version import JP_VERSION, __version__
 from constants import WINDOW_TITLE
 
-TAG_URL = f"{updates.RELEASES_URL}/tag/v9.1.0"
-NEW_RELEASE = {"tag_name": "v9.1.0", "html_url": TAG_URL}
+# the page can stay the same for several versions, so its name doesn't say anything
+TAG_URL = f"{updates.RELEASES_URL}/tag/v1.0.0-kick"
 NEW_TEXT = "新しい版 9.1.0 があります"
+
+
+def make_release(*names: str, link: Any = TAG_URL) -> dict[str, Any]:
+    return {"tag_name": "v1.0.0-kick", "html_url": link, "assets": [{"name": name} for name in names]}
+
+
+def make_name(version: str) -> str:
+    return f"Rust-Drops-Miner-JP-Kick-v{version}-windows.zip"
+
+
+# the main version is in there too, and its number has nothing to do with this one
+MAIN_RELEASE = make_release("Rust-Drops-Miner-JP-v99.0.0-windows.zip", link=f"{updates.RELEASES_URL}/tag/v99.0.0")
+NEW_RELEASE = make_release("notes.txt", make_name("9.1.0"))
 
 
 class GitHub:
     """Local server standing in for GitHub, remembering every request it gets."""
-    def __init__(self, monkeypatch, response=NEW_RELEASE, status: int = 200):
+    def __init__(self, monkeypatch, response=(MAIN_RELEASE, NEW_RELEASE), status: int = 200):
         self.monkeypatch = monkeypatch
         self.response = response
         self.status = status
@@ -102,15 +117,30 @@ def test_versions():
     assert WINDOW_TITLE == f"Rust Drops Miner JP v{JP_VERSION}"
 
 
+def test_files_are_recognized():
+    # it's what the tool for packing makes
+    assert updates.FILE_PATTERN.fullmatch(pack.ARCHIVE_PATH.name)[1] == JP_VERSION
+    for name in ("Rust-Drops-Miner-JP-v1.0.0-windows.zip", "Rust-Drops-Miner-JP-Kick-v1.0.0", "Source code (zip)"):
+        assert updates.FILE_PATTERN.fullmatch(name) is None
+
+
 def test_new_release_is_announced_once(monkeypatch, client):
     check(GitHub(monkeypatch), client, times=2)
     client.gui.status.set_version.assert_called_with(NEW_TEXT, TAG_URL)
     client.print.assert_called_once_with(f"{NEW_TEXT}：{TAG_URL}")
 
 
-@pytest.mark.parametrize("tag", [f"v{JP_VERSION}", "0.9.0"])
-def test_no_newer_release(monkeypatch, client, tag):
-    check(GitHub(monkeypatch, {**NEW_RELEASE, "tag_name": tag}), client)
+def test_newest_one_counts(monkeypatch, client):
+    other = f"{updates.RELEASES_URL}/tag/v1.0.2-kick"
+    check(GitHub(monkeypatch, [
+        make_release(make_name("9.0.9")), make_release(make_name("9.10.0"), link=other), NEW_RELEASE,
+    ]), client)
+    client.gui.status.set_version.assert_called_once_with("新しい版 9.10.0 があります", other)
+
+
+@pytest.mark.parametrize("version", [JP_VERSION, "0.9.0"])
+def test_no_newer_release(monkeypatch, client, version):
+    check(GitHub(monkeypatch, [MAIN_RELEASE, make_release(make_name(version))]), client)
     client.gui.status.set_version.assert_called_once_with("最新の版です")
     client.print.assert_not_called()
 
@@ -118,14 +148,18 @@ def test_no_newer_release(monkeypatch, client, tag):
 @pytest.mark.parametrize("response, status", [
     ({"message": "Not Found"}, 404),
     ({"message": "rate limit"}, 403),
-    (NEW_RELEASE, 500),
+    ([NEW_RELEASE], 500),
     (None, 200),  # no response in time
     ("{broken", 200),
     ("[" * 100_000, 200),
     ([], 200),
+    # only the main version
+    ([MAIN_RELEASE], 200),
     ({}, 200),
-    ({"tag_name": None}, 200),
-    ({**NEW_RELEASE, "tag_name": "nightly"}, 200),
+    ([None], 200),
+    ([{**NEW_RELEASE, "assets": None}], 200),
+    ([{**NEW_RELEASE, "assets": [{"name": None}]}], 200),
+    ([make_release(make_name("..")), make_release(make_name("1..2"))], 200),
 ])
 def test_failures_are_only_logged(monkeypatch, client, caplog, response, status):
     caplog.set_level(logging.INFO, "TwitchDrops")
@@ -185,7 +219,7 @@ def test_proxy_is_used(monkeypatch, client):
     f"{TAG_URL}\n",
 ])
 def test_unexpected_links_are_not_used(monkeypatch, client, link):
-    check(GitHub(monkeypatch, {**NEW_RELEASE, "html_url": link}), client)
+    check(GitHub(monkeypatch, [make_release(make_name("9.1.0"), link=link)]), client)
     client.gui.status.set_version.assert_called_once_with(NEW_TEXT, updates.RELEASES_URL)
 
 
