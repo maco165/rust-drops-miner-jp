@@ -6,7 +6,7 @@
 [![対応 Windows 11](https://img.shields.io/badge/%E5%AF%BE%E5%BF%9C-Windows%2011-0078d4)](#今の状態)
 [![ゲーム Rust](https://img.shields.io/badge/%E3%82%B2%E3%83%BC%E3%83%A0-Rust-ce422b)](https://twitch.facepunch.com/)
 [![ライセンス MIT](https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-MIT-6e7781)](#ライセンス)
-[![安全性の確認 (本体) Claude Opus 5.6](https://img.shields.io/badge/%E5%AE%89%E5%85%A8%E6%80%A7%E3%81%AE%E7%A2%BA%E8%AA%8D%20%28%E6%9C%AC%E4%BD%93%29-Claude%20Opus%205.6-d97757?logo=claude&logoColor=white)](#安全性)
+[![安全性の確認 Claude Opus 5.6](https://img.shields.io/badge/%E5%AE%89%E5%85%A8%E6%80%A7%E3%81%AE%E7%A2%BA%E8%AA%8D-Claude%20Opus%205.6-d97757?logo=claude&logoColor=white)](#安全性)
 
 **Twitch と Kick の両方で、ゲーム Rust の Drops を自動で進める Windows 用のツールです。**
 1 つの画面で切り替えられ、同時に進められます。[DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner) を元にした、個人の非公式の改変版です。
@@ -89,8 +89,8 @@
 - **規約**: [Twitch の利用規約](https://legal.twitch.com/en/legal/terms-of-service/) の 10 条 xi (2026-08-12 版で確認) と、[Kick の利用規約](https://kick.com/terms-of-service) (2026-12-25 に確認) が、自動化されたアクセスを禁じています
 - **防げないこと**: アカウントの停止と、同じパソコンで動く怪しいアプリにログイン情報を読まれることです
 
-**安全性の確認をしたのは、AI の Claude です。モデルは Opus 5.6 です。** 2026-12-24 に、本体のコードを、元のツールから引き継いだ部分も含めて全部読み、見つかった問題を直しました。
-そのあとに足した Kick の部分と新しい画面は、入っていません。AI による確認なので、安全を保証するものではありません。
+**安全性の確認をしたのは、AI の Claude です。モデルは Opus 5.6 です。** 元のツールから引き継いだ部分は 2026-12-24 に、Kick の部分と新しい画面は 2026-12-25 に、コードを全部読み、見つかった問題を直しました。
+AI による確認なので、安全を保証するものではありません。
 
 くわしくは [安全のための説明](docs/safety.md) と [通信先の一覧](docs/safety.md#通信先) を見てください。
 
