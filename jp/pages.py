@@ -37,7 +37,8 @@ class ScrollPage(tk.Canvas):
         self._window = self.create_window(0, 0, anchor="nw", window=self.inside)
         self._scroll = Scroll(self, "Plate", self.yview)
         self.configure(yscrollcommand=self._scroll.set, yscrollincrement=12)
-        self.bind("<Configure>", lambda event: self.itemconfigure(self._window, width=event.width))
+        self._height = 0
+        self.bind("<Configure>", self._resize)
         self.inside.bind("<Configure>", lambda event: self._set_height(event.height))
         # Tk hides it, and doesn't tell its new height, when it's so short that it has been scrolled out of view
         self.inside.bind("<Unmap>", lambda event: self._set_height(self.inside.winfo_reqheight()))
@@ -45,8 +46,14 @@ class ScrollPage(tk.Canvas):
         on_wheel(self, lambda step: self.yview_scroll(step * 4, "units"))
         self._paint()
 
+    def _resize(self, event: tk.Event[ScrollPage]) -> None:
+        self.itemconfigure(self._window, width=event.width)
+        self._set_height(self._height)
+
     def _set_height(self, height: int) -> None:
-        self.configure(scrollregion=(0, 0, 1, height))
+        self._height = height
+        # Tk lets everything move down otherwise, when there's not enough to fill the window
+        self.configure(scrollregion=(0, 0, 1, max(height, self.winfo_height())))
 
     def _paint(self) -> None:
         self.configure(background=self._look.colors["plate"])

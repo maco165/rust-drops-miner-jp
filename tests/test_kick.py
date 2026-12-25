@@ -488,7 +488,8 @@ class App:
 
     @property
     def states(self):
-        return [row.cells[0].text for row in self.tab._table.rows if not row.heading]
+        # the page can always be opened, but there's no reward next to that button
+        return [row.cells[0].text for row in self.tab._table.rows if row.text and not row.heading]
 
     def watched(self, name):
         return next(row.cells[1].text for row in self.tab._wanted.rows if row.text == name)
@@ -508,9 +509,13 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     assert app.states == ["あと 0:20", "あと 0:50", "あと 2:50"]
     assert app.watching == "a を視聴中 窓を隠しています" and not app.message
     assert app.tab._title.text == "Early Hat" and app.tab._time.text == "0:20"
+    assert app.tab._table.rows[-1].cells[0].text == OPEN_PAGE and app.tab._table.rows[-1].cells[0].kind == "Soft"
     assert "ログイン済み" in app.tab._login_state.cget("text") and app.buttons == ["disabled", "disabled", "normal"]
     app.pass_time(1200, "now")
     assert app.states[0] == OPEN_PAGE and app.marks[-1] and not app.did_now()
+    assert sum(getattr(row.cells[0], "text", None) == OPEN_PAGE for row in app.tab._table.rows) == 1
+    app.tab._table.rows[1].cells[0].command()
+    assert app.did_now() == [kick_drops.CLAIM_URL]
     app.pass_time(kick_tab.PAGE_DELAY + 5, "now")
     assert app.did_now() == [kick_drops.CLAIM_URL] and "「受け取る」を押して" in app.message
     # the user has pressed it, and doesn't have to tell

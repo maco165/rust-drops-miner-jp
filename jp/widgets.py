@@ -202,6 +202,10 @@ class Painted(tk.Canvas):
     def draw(self, width: int, height: int) -> None:
         raise NotImplementedError
 
+    def has_focus(self) -> bool:
+        # 'focus_get' fails while the list of a ttk.Combobox is open
+        return str(self.tk.call("focus")) == str(self)
+
     def destroy(self) -> None:
         if self._planned is not None:
             self.after_cancel(self._planned)
@@ -508,7 +512,7 @@ class RowList(Painted):
     def _paint_spots(self) -> None:
         actions = self._get_actions()
         chosen = None
-        if actions and self.focus_get() is self:
+        if actions and self.has_focus():
             chosen = actions[min(self._chosen, len(actions) - 1)][1]
         for spot in self._spots:
             normal, hover, pressed, _ = KINDS[spot.action.kind]
@@ -606,7 +610,7 @@ class PlatformSwitch(Painted):
     def draw(self, width: int, height: int) -> None:
         look, middle = self._look, height // 2
         self.create_image(0, 0, image=look.round(width, height, height / 2, "raised", "Plate"), anchor="nw")
-        focused = self.focus_get() is self
+        focused = self.has_focus()
         for name, left, right in self._get_areas():
             percent, ready = self.states[name]
             selected = name == self.selected

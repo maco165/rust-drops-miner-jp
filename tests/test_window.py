@@ -552,6 +552,12 @@ def test_inventory(run):
         page.clear()
         settle(manager._root)
         assert page._empty.winfo_ismapped() and not page._drops
+        # and stays where it is
+        top = page._empty.winfo_rooty()
+        for delta in (120, -120):
+            page._empty.event_generate("<MouseWheel>", delta=delta)
+            settle(manager._root)
+            assert page._empty.winfo_rooty() == top
 
     run(check)
 
@@ -603,6 +609,65 @@ def test_scrolling_does_not_choose_another_language(run):
     run(check)
 
 
+def test_updates_while_a_list_is_open(run):
+    """Python doesn't know the widget that has the focus then."""
+    async def check(manager: gui.GUIManager) -> None:
+        root, switch = manager._root, manager.tabs.switch
+        show(manager, SETTINGS)
+        box = find_all(manager.tabs._pages[SETTINGS][0], "TCombobox")[0]
+        items = len(switch.find_all())
+        root.tk.call("ttk::combobox::Post", box)
+        root.focus_force()
+        root.tk.call("focus", "-force", f"{box}.popdown.f.l")
+        settle(root)
+        assert "popdown" in str(root.tk.call("focus"))
+        manager.display_drop(make_campaign().drops[1], countdown=False)
+        manager.channels.display(make_channel(1), add=True)
+        settle(root)
+        # one more, because now it says how far it is
+        assert len(switch.find_all()) == items + 1
+        root.tk.call("ttk::combobox::Unpost", box)
+
+    run(check)
+
+
+def test_leaving_a_page_ends_typing(run):
+    async def check(manager: gui.GUIManager) -> None:
+        root, entry, switch = manager._root, manager.settings._proxy, manager.tabs.switch
+        show(manager, SETTINGS)
+        entry.focus_force()
+        settle(root)
+        entry.insert("end", "localhost:8080")
+        assert not manager._twitch.settings.proxy
+        _name, left, right = switch._get_areas()[0]
+        click(switch, (left, 0, right, 52))
+        assert str(manager._twitch.settings.proxy) == "http://localhost:8080"
+        # but the switch itself can still be used with the keyboard
+        switch.focus_force()
+        settle(root)
+        switch.event_generate("<Right>")
+        settle(root)
+        assert switch.has_focus()
+
+    run(check)
+
+
+def test_whole_notice_can_be_seen(run):
+    async def check(manager: gui.GUIManager) -> None:
+        manager.output.show_notice(
+            f"エラーが起きたため、停止しました。\n原因: ValueError: {'long reason ' * 15}\n"
+            f"記録: アプリのフォルダの logs\\2026-12-25.log\n知らせる先: {gui.logs.ISSUES_URL}"
+        )
+        manager.print("one more line")
+        root, text = manager._root, manager.output._text
+        for size in ("1000x628", "{}x{}".format(*root.minsize())):
+            root.geometry(size)
+            settle(root)
+            assert text.dlineinfo("1.0") is not None and text.dlineinfo("4.end") is not None, size
+
+    run(check)
+
+
 def test_no_page_for_help(run):
     async def check(manager: gui.GUIManager) -> None:
         assert _("gui", "tabs", "help") not in [entry[1] for entry in manager.tabs._pages]
@@ -639,6 +704,10 @@ def test_smallest_size(run):
                     assert button.winfo_width() >= button.winfo_reqwidth(), button.cget("text")
                     right = button.winfo_rootx() + button.winfo_width()
                     assert right <= root.winfo_rootx() + root.winfo_width(), button.cget("text")
+                    if number != SETTINGS:
+                        # that one can be scrolled
+                        bottom = button.winfo_rooty() + button.winfo_height()
+                        assert bottom <= root.winfo_rooty() + root.winfo_height(), button.cget("text")
 
     run(check)
 

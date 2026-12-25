@@ -430,6 +430,10 @@ class Look:
         return ttk.Frame(master, style=f"Card.{surface}.TFrame", **options)
 
     def paint_title_bar(self, window: tk.Misc) -> None:
+        if sys.platform == "darwin":
+            import AppKit
+            name = AppKit.NSAppearanceNameDarkAqua if self.dark else AppKit.NSAppearanceNameAqua
+            AppKit.NSApplication.sharedApplication().setAppearance_(AppKit.NSAppearance.appearanceNamed_(name))
         if sys.platform != "win32":
             return
         window.update_idletasks()

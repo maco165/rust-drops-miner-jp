@@ -8,6 +8,7 @@ import logging
 import threading
 import tkinter as tk
 from functools import partial
+from dataclasses import replace
 from tkinter import messagebox, ttk
 from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
@@ -786,10 +787,9 @@ class KickTab:
 
     def _make_rows(self, current: Campaign | None) -> list[Row]:
         now, ready, rows = datetime.now(timezone.utc), self._find_ready(), []
-        # one button is enough, because the page is the same for all of them
-        cell: Action | Cell = Action(
-            lambda: webopen(CLAIM_URL), "受け取りのページを開く", "open", kind="Kick"
-        )
+        button = Action(lambda: webopen(CLAIM_URL), "受け取りのページを開く", "open", kind="Kick")
+        # one of them is enough, because the page is the same for all of the rewards
+        cell: Action | Cell = button
         for campaign in self._campaigns:
             name = f"{campaign.name} (配信者の指定あり)" if campaign.channels else campaign.name
             rows.append(Row(name, strong=True, heading=True, cells=(Cell(time_left(campaign, now), "muted"),)))
@@ -811,6 +811,9 @@ class KickTab:
                     else:
                         row = Row(reward.name, icon="later", icon_color="muted", color="muted", cells=(Cell(left, "muted"),))
                 rows.append(row)
+        if cell is button:
+            # only Kick knows for sure, and there can be something left from an older campaign
+            rows.append(Row('', height=44, cells=(replace(button, kind="Soft"),)))
         return rows
 
     def _make_wanted_row(self, item: Wanted, channel: str | None) -> Row:

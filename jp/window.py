@@ -151,6 +151,9 @@ class Pages:
 
     def show(self, page: ttk.Frame) -> None:
         self._current = next(index for index, entry in enumerate(self._pages) if entry[0] is page)
+        # what's typed in there is only used once the field isn't active anymore
+        if str(self._root.tk.call("focus")).startswith(f"{self.body}."):
+            self._root.focus_set()
         self.switch.select(None)
         for other, name, button in self._pages:
             if other is not page:
@@ -419,9 +422,11 @@ class Channels:
             look.label(
                 head, "Plate", _("gui", "channels", "headings", key), role="Muted"
             ).grid(column=column, row=0, sticky="w", pady=(4, 6))
-        self.list = RowList(side, "Plate", self.COLUMNS, pad=12, height=132, margin=side)
+        self.list = RowList(side, "Plate", self.COLUMNS, pad=12, height=6 * 44, margin=side)
         self.list.grid(column=0, row=2, sticky="nsew")
-        side.rowconfigure(2, weight=1)
+        # a larger window leaves more space for the output too
+        side.rowconfigure(2, weight=3)
+        side.rowconfigure(3, weight=1)
 
     def display(self, channel: Channel, *, add: bool = False) -> None:
         if add or channel.iid in self._channels:
@@ -493,6 +498,7 @@ class Channels:
 class Output(gui.ConsoleOutput):
     """It's a part of the page for Twitch. On the other one, there's only its last line until it's opened."""
     LINES = 4
+    NOTICE_LINES = 9
 
     def __init__(self, manager: gui.GUIManager, body: ttk.Frame, side: ttk.Frame) -> None:
         self._look = look = manager.look
@@ -559,6 +565,11 @@ class Output(gui.ConsoleOutput):
             self._stamp.config(text=stamp)
             self._last.set(message)
 
+    def show_notice(self, message: str) -> None:
+        # all of it has to be visible, because that's what the user is asked for
+        self._text.config(height=self.NOTICE_LINES)
+        super().show_notice(message)
+
     # the page for Kick
 
     def add_place(self, page: ttk.Frame, side: ttk.Frame) -> None:
@@ -587,7 +598,7 @@ class Output(gui.ConsoleOutput):
     def close(self) -> None:
         """Back to where it's usually at"""
         self._close.grid_remove()
-        self._frame.grid(in_=self._side, column=0, row=3, sticky="ew", padx=0, pady=(16, 0))
+        self._frame.grid(in_=self._side, column=0, row=3, sticky="nsew", padx=0, pady=(16, 0))
         self._frame.lift()
         if self._place is not None:
             self._place[1].grid()
