@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import sys
 import asyncio
+import logging
 import tkinter as tk
 from tkinter import ttk
 from pathlib import Path
@@ -20,10 +21,13 @@ from PIL.ImageTk import PhotoImage
 import gui
 import shortcut
 from translate import _
-from constants import IS_PACKAGED, State
+from cookie_store import delete_cookies
+from constants import COOKIES_PATH, IS_PACKAGED, State
+from exceptions import ExitRequest
 from version import JP_VERSION, __version__
 from texts import (
-    CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_SIGN_OUT, TWITCH_SIGN_OUT_PROBLEM
+    CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_FILE_PROBLEM, TWITCH_SIGN_OUT,
+    TWITCH_SIGN_OUT_PROBLEM
 )
 from widgets import GAP, Account, LongLabel, Scroll, Section, Segments, ShortLabel, on_wheel, set_shown
 
@@ -33,6 +37,8 @@ if TYPE_CHECKING:
     from inventory import DropsCampaign, TimedDrop
     from kick_drops import CampaignState, RewardState
 
+
+logger = logging.getLogger("TwitchDrops")
 
 EDGE = 16
 FOCUS_SPACE = 24  # around the widget that the keyboard has got to
@@ -577,16 +583,25 @@ class About(gui.HelpTab):
                 option.put(button, column)
 
     async def _invalidate_token(self) -> None:
-        client, auth_state, revoked = self._twitch, self._twitch._auth_state, False
-        # it'd keep on trying for as long as there's no connection
-        with suppress(asyncio.TimeoutError):
+        client, auth_state = self._twitch, self._twitch._auth_state
+        token, revoked = getattr(auth_state, "access_token", None), False
+        # that's what the user wants, no matter what Twitch says, or if the application is closed in the meantime
+        with suppress(OSError):
+            auth_state.invalidate(delete_cookies=True)
+        if not delete_cookies(COOKIES_PATH):
+            client.print(TWITCH_FILE_PROBLEM, error=True)
+        try:
+            # it'd keep on trying for as long as there's no connection
             async with asyncio.timeout(REVOKE_TIME):
                 async with client.request("POST", "https://id.twitch.tv/oauth2/revoke", data={
-                    "client_id": client._client_type.CLIENT_ID, "token": auth_state.access_token
+                    "client_id": client._client_type.CLIENT_ID, "token": token
                 }) as response:
                     revoked = response.status == 200
-        # the user wants it to be gone from this computer, no matter what Twitch says
-        auth_state.invalidate(delete_cookies=True)
+        except ExitRequest:
+            raise
+        except Exception as exc:
+            # there are many ways for this to fail, and all of them mean the same
+            logger.info(f"The login couldn't be revoked: {type(exc).__name__}")
         if not revoked:
             client.print(TWITCH_SIGN_OUT_PROBLEM, error=True)
         client.change_state(State.RESTART)
