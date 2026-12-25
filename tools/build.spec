@@ -66,8 +66,12 @@ a = Analysis(
     pathex=CODE_PATHS,
     datas=datas,
     hiddenimports=hiddenimports,
-    # only for typing in a console, and it'd bring a GPL library along on Linux
-    excludes=["readline"],
+    excludes=[
+        # only for typing in a console, and it'd bring a GPL library along on Linux
+        "readline",
+        # for drawing texts with Pillow, which nothing in here does - it'd bring its own libraries for fonts along
+        "PIL._imagingft",
+    ],
 )
 
 # Exclude unneeded Linux libraries (supports globbing)
