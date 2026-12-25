@@ -61,7 +61,7 @@
 
 ## 元のツールとの違い
 
-<p align="center"><img src="docs/images/origin.png" width="480" alt="コードの行数の割合。元のツールのまま 57%、新しい画面 21%、日本語・暗号化・記録など 11%、Kick 11%"></p>
+<p align="center"><img src="docs/images/origin.png" width="480" alt="コードの行数の割合。元のツールのまま 56%、新しい画面 21%、日本語・暗号化・記録など 12%、Kick 11%"></p>
 
 割合は、このブランチのコードの行数で数えました (2026-12-25)。変えた所は次のとおりです。
 
