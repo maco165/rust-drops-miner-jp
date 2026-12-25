@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/banner.png" width="100%" alt="Rust Drops Miner JP。Twitch と Kick の Rust Drops を、自動で進める"></p>
+
 # Rust Drops Miner JP
 
 **Twitch と Kick の両方で、ゲーム Rust の Drops を自動で進める Windows 用のツールです。**

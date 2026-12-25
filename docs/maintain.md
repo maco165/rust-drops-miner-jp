@@ -90,6 +90,8 @@ Twitch には通信しません。画面の部品を作るテストでは、短�
 README と説明書の図は、[Mermaid](https://mermaid.js.org) で作った画像です。元は `docs/diagrams` の `.mmd` にあります。
 直すときは `.mmd` を書き換え、Mermaid が使えるツールで画像にして、`docs/images` の同じ名前の PNG と置き換えます。
 
+README の一番上の画像の元は、`docs/diagrams/banner.html` です。Chrome で開いて、見出しの部分を 2 倍の大きさで撮ります。
+
 `origin` の割合は、`app` と `jp` の `.py` の行数から数えます。元のツールと比べて足した行が、変えた分です。
 
 ## 部品の版の上げ方

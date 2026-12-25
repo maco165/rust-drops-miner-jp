@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><style>
+* { box-sizing: border-box; margin: 0 } html, body { background: transparent }
+#banner { position: relative; width: 1280px; height: 420px; overflow: hidden; border-radius: 28px; background: #15181a; color: #e6e9eb; font-family: "Noto Sans JP", sans-serif }
+#banner::before { content: ""; position: absolute; inset: 0; background: radial-gradient(560px 420px at 62% 10%, rgba(169, 112, 255, .26), transparent 72%), radial-gradient(520px 420px at 96% 90%, rgba(83, 252, 24, .17), transparent 72%) }
+.text { position: absolute; left: 64px; top: 0; bottom: 0; width: 560px; display: flex; flex-direction: column; justify-content: center }
+.logo { width: 76px; height: 76px; margin-bottom: 22px }
+h1 { font-size: 54px; line-height: 1.12; font-weight: 900; letter-spacing: -.01em; white-space: nowrap }
+p { font-size: 21px; line-height: 1.6; font-weight: 500; color: #c3cbd1; margin-top: 14px }
+.marks { display: flex; gap: 10px; margin-top: 24px } .mark { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 18px; border-radius: 21px; font-size: 16px; font-weight: 700; background: rgba(230, 233, 235, .10) }
+i { width: 13px; height: 13px; border-radius: 4px; background: var(--c); flex: none }
+.cards { position: absolute; right: 48px; top: 42px; display: flex; gap: 20px }
+.card { width: 280px; height: 336px; border-radius: 22px; background: var(--b); padding: 22px 24px; box-shadow: 0 18px 44px rgba(0, 0, 0, .45) }
+.name { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 900 }
+.time { font-size: 50px; line-height: 1; font-weight: 900; letter-spacing: -.02em; margin: 20px 0 16px; white-space: nowrap } .time small { font-size: 13px; font-weight: 700; color: #a3adb5; letter-spacing: 0; margin-right: 8px }
+.bar { height: 9px; border-radius: 5px; background: rgba(230, 233, 235, .16) } .bar div { height: 100%; border-radius: 5px; background: var(--c) }
+.numbers { display: flex; justify-content: space-between; font-size: 14px; margin-top: 9px } .numbers span { color: #a3adb5; font-weight: 500 }
+.rows { margin-top: 22px; font-size: 14px } .row { display: flex; align-items: center; gap: 10px; height: 32px; color: #a3adb5; font-weight: 500 } .row b { margin-left: auto; font-weight: 500 } .row.on { color: #e6e9eb; font-weight: 700 } .row.on b { font-weight: 700 }
+svg { width: 19px; height: 19px; fill: none; stroke: #a3adb5; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round } .on svg { stroke: var(--c) } .dot { fill: var(--c); stroke: none }
+</style><div id="banner"><div class="cards"><div class="card" style="--c: #a970ff; --b: #312d44"><div class="name"><i></i>Twitch</div><div class="time"><small>あと</small>0:56:00</div><div class="bar"><div style="width: 53.3%"></div></div>
+      <div class="numbers"><b>53.3%</b><span>64 / 120 分</span></div><div class="rows"><div class="row"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2"/><path d="M7 10.3l2.2 2.2 4-4.4"/></svg><span>報酬 1</span><b>受け取り済み</b></div><div class="row on"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2"/><circle class="dot" cx="10" cy="10" r="3.4"/></svg><span>報酬 2</span><b>53.3%</b></div><div class="row"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2" stroke-dasharray="3 2.6"/></svg><span>報酬 3</span><b>35.6%</b></div></div></div><div class="card" style="--c: #53fc18; --b: #233624"><div class="name"><i></i>Kick</div><div class="time"><small>あと</small>0:38:00</div><div class="bar"><div style="width: 68.3%"></div></div>
+      <div class="numbers"><b>68.3%</b><span>82 / 120 分</span></div><div class="rows"><div class="row"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2"/><path d="M7 10.3l2.2 2.2 4-4.4"/></svg><span>報酬 1</span><b>受け取り済み</b></div><div class="row on"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2"/><circle class="dot" cx="10" cy="10" r="3.4"/></svg><span>報酬 2</span><b>68.3%</b></div><div class="row"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2" stroke-dasharray="3 2.6"/></svg><span>報酬 3</span><b>45.6%</b></div></div></div></div>
+<div class="text"><img class="logo" src="../../app/icons/pickaxe.ico"><h1>Rust Drops Miner JP</h1><p>Twitch と Kick の Rust Drops を、自動で進める</p><div class="marks"><span class="mark" style="--c: #a970ff"><i></i>Twitch</span><span class="mark" style="--c: #53fc18"><i></i>Kick</span><span class="mark" style="--c: #f0763c"><i></i>日本語 ・ Windows</span></div></div></div>
