@@ -163,9 +163,9 @@ push と公開は、持ち主の承認を得てから行います。[承認が�
    certutil -hashfile "dist\Rust-Drops-Miner-JP-Kick-v1.0.0-windows.zip" SHA256
    ```
 
-8. GitHub の Releases で下書きを作ります。タグは `v1.0.0` の形にし、zip を作ったコミットに付けます
+8. GitHub の Releases で下書きを作ります。タグは `v1.0.0-kick` の形にし、「Target」で zip を作ったコミットを選びます。「Set as a pre-release」に必ずチェックを入れます。入れないと、こちらが「最新の版」になり、本体の README のボタンがこちらを開きます
 9. 下書きに、変わったこと、SHA-256、停止のおそれの警告を書きます
-10. 下書きに zip を付けます
+10. 下書きに zip を付けます。下の「Attach binaries」の枠に入れます。説明の欄に入れると、本文が壊れます
 11. 承認を得て、公開します
 12. Releases から zip をダウンロードし直し、SHA-256 が同じか確かめます
 

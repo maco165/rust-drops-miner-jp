@@ -3,6 +3,10 @@
 **Twitch と Kick の両方で、ゲーム Rust の Drops を自動で進める Windows 用のツールです。**
 1 つの画面で切り替えられ、Twitch と Kick を同時に進められます。
 
+[![Kick 入りの exe 版をダウンロード (Windows 用)](https://img.shields.io/badge/%E2%AC%87%20exe%20%E7%89%88%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Twitch%20%E3%81%A8%20Kick%20%28Windows%20%E7%94%A8%29-2ea44f?style=for-the-badge)](https://github.com/maco165/rust-drops-miner-jp/releases/tag/v1.0.0-kick)
+
+入れ方は [導入手順](docs/install.md#exe-版) にあります。開く前に、下の注意を読んでください。
+
 <p align="center"><img src="docs/images/flow.png" width="860" alt="Twitch は、キャンペーンを調べる、配信を選ぶ、見ているように見せる通信で進める、受け取るまで自動。Kick は、専用の Chrome で配信を再生して進め、受け取りのページが開いたら自分で押す"></p>
 
 | | Twitch | Kick |
@@ -15,8 +19,8 @@
 > [!IMPORTANT]
 > **ここは、Kick と新しい画面を足した、試験用のブランチ (`kick`) です。Twitch だけの本体は [`rust-jp`](https://github.com/maco165/rust-drops-miner-jp/tree/rust-jp) にあり、そこには取り込みません。**
 >
-> - Kick を使うには、[ソース版](docs/install.md#ソース版) を `git clone -b kick https://github.com/maco165/rust-drops-miner-jp` で入れてください
-> - [リリースのページ](https://github.com/maco165/rust-drops-miner-jp/releases/latest) の exe 版は本体です。Kick と新しい画面は入っていません
+> - 入れ方は、上のボタンの exe 版か、[ソース版](docs/install.md#ソース版) (`git clone -b kick https://github.com/maco165/rust-drops-miner-jp`) です
+> - [リリースのページ](https://github.com/maco165/rust-drops-miner-jp/releases) にある、名前に「Kick」が無い zip は本体です。Kick と新しい画面は入っていません
 > - Kick のログインは、アプリのフォルダの中の `kick` に残ります。人に渡さないでください
 > - [安全性の確認](#安全性) をしたのは本体だけです。Kick の部分は、そのあとに足しました
 
@@ -80,7 +84,7 @@
 
 使う前に [安全のための説明](docs/safety.md) を読んでください。くわしい手順は **[導入手順](docs/install.md)** にあります。
 
-<p align="center"><img src="docs/images/start.png" width="860" alt="安全のための説明を読む、Git と Python を入れて setup_env.bat を開く、run_dev.bat を開いて「始める」を押す、Twitch と Kick の「ログイン」を押す、あとは自動"></p>
+<p align="center"><img src="docs/images/start.png" width="860" alt="安全のための説明を読む。exe 版は zip を展開して exe を開く。ソース版は setup_env.bat と run_dev.bat を開く。確認画面で「始める」を押し、Twitch と Kick の「ログイン」を押すと、あとは自動"></p>
 
 使いたい方だけログインすれば使えます。
 
@@ -158,7 +162,7 @@ AI による確認なので、安全を保証するものではありません�
 |---|---|
 | Twitch | 使えます。実際のアカウントで、ログイン、視聴、Rust の Drops の受け取り、起動し直したときのログインの引き継ぎを確かめました (2026-12-24) |
 | Kick | 使えます。Windows だけです。実際のアカウントで、ログイン、視聴、進み具合、受け取りのページが開くことを確かめました (2026-12-25)。新しい画面での視聴は、まだ確かめていません |
-| 入れ方 | このブランチはソース版だけです。[exe 版](https://github.com/maco165/rust-drops-miner-jp/releases/latest) は本体 (Twitch だけ) です |
+| 入れ方 | [Kick 入りの exe 版](https://github.com/maco165/rust-drops-miner-jp/releases/tag/v1.0.0-kick) とソース版です。[名前に「Kick」が無い exe 版](https://github.com/maco165/rust-drops-miner-jp/releases/latest) は本体 (Twitch だけ) です |
 | 確かめた環境 | Windows 11。ソース版は Python 3.11 で確かめました |
 | Linux と mac | Twitch だけの [試作](docs/install.md#linux-と-mac) です。Linux は起動とログインのページまで確かめました。mac では動かしていません |
 

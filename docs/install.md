@@ -2,7 +2,7 @@
 
 簡単に始めたい人は [exe 版](#exe-版)、今すぐ使いたい人や中身を直したい人は [ソース版](#ソース版) を選びます。
 
-始める前に [安全のための説明](safety.md) を読んでください。使うと、Twitch のアカウントが停止されるおそれがあります。
+始める前に [安全のための説明](safety.md) を読んでください。使うと、Twitch と Kick のアカウントが停止されるおそれがあります。
 
 ## 先に用意するもの
 
@@ -28,8 +28,8 @@ OneDrive で同期されるフォルダには置かないでください。
 
 ## exe 版
 
-1. [Releases](https://github.com/maco165/rust-drops-miner-jp/releases) を開きます
-2. 一番新しい版の `Rust-Drops-Miner-JP-v(番号)-windows.zip` をダウンロードします
+1. [Kick 入りの試験版のページ](https://github.com/maco165/rust-drops-miner-jp/releases/tag/v1.0.0-kick) を開きます
+2. `Rust-Drops-Miner-JP-Kick-v(番号)-windows.zip` をダウンロードします。名前に「Kick」が無い zip は、Twitch だけの本体です
 3. [入手元と SHA-256 を確かめます](#ファイルの確かめ方)
 4. ダウンロードした zip を右クリックします
 5. 「すべて展開」を選びます
@@ -61,7 +61,7 @@ SHA-256 は、ファイルの中身から計算する長い文字列です。中
 2. 次の文を、ファイルの場所と名前を自分のものに直して入力します
 
    ```powershell
-   Get-FileHash "$HOME\Downloads\Rust-Drops-Miner-JP-v1.0.0-windows.zip" -Algorithm SHA256
+   Get-FileHash "$HOME\Downloads\Rust-Drops-Miner-JP-Kick-v1.0.0-windows.zip" -Algorithm SHA256
    ```
 
 3. 「Hash」に出た値を、Releases のページの値と比べます。大文字と小文字の違いは気にしなくてかまいません
@@ -82,6 +82,9 @@ SHA-256 は、ファイルの中身から計算する長い文字列です。中
 
 同じフォルダに上書きすると、設定とログインが残ります。
 別のフォルダに置くと、設定とログインは最初からになります。
+
+名前に「Kick」がある zip に替えてください。本体の zip で上書きすると、Kick の機能は無くなります。
+アプリの「新しい版があります」は、本体の版のお知らせです。
 
 ## ソース版
 

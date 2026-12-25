@@ -1,6 +1,8 @@
 flowchart LR
-    A(["安全のための<br>説明を読む"]) --> B["<b>入れる</b><br>Git と Python を入れて<br>setup_env.bat を開く"]
-    B --> C["<b>起動する</b><br>run_dev.bat を開いて<br>「始める」を押す"]
+    A(["安全のための<br>説明を読む"]) --> X["<b>exe 版</b><br>zip を展開して<br>exe を開く"]
+    A --> S["<b>ソース版</b><br>setup_env.bat と<br>run_dev.bat を開く"]
+    X --> C["<b>確認画面</b><br>読んで「始める」を押す"]
+    S --> C
     C --> T["<b>Twitch にログイン</b><br>「ログイン」を押すと<br>ブラウザが開く"]
     C --> K["<b>Kick にログイン</b><br>上の「Kick」を選んで<br>「ログイン」を押す"]
     T --> D(["あとは自動"])
