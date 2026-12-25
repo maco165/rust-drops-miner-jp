@@ -187,15 +187,29 @@ class KickTab:
         self._refresh()
 
     def _make_options(self, section: Section) -> None:
-        option = section.add("専用の Chrome の見方", "配信を再生する窓の置き方です。止めているときに変えられます。")
+        option = section.add(
+            "専用の Chrome の見方", "配信を再生する窓の置き方です。見ている間に変えると、配信を開き直します。"
+        )
         look = get_look(option)
-        self._way_box = option.put(Segments(option, "Plate", (WAY_NAMES[way] for way in WAYS), self._save))
+        self._way_box = option.put(Segments(option, "Plate", (WAY_NAMES[way] for way in WAYS), self._change_way))
         self._way_box.select(WAYS.index(self._state.way) if self._state.way in WAYS else 0)
         self._quality_option = option = section.add("画質")
         self._quality = option.put(look.button(option, "Plate", "160p にする", command=self.add_quality))
         self._has_quality_label = option.put(look.label(
             option, "Plate", "160p 設定済み", role="Muted", image=look.icon("check", "muted"), compound="left"
         ))
+
+    def _change_way(self) -> None:
+        self._save()
+        if self._chooser is None:
+            return
+        self._way, self._stopped = WAYS[self._way_box.index], 0
+        self._visible.clear()
+        if not self._preparing and (channel := self._chooser.current) is not None:
+            # it goes on with the same one
+            self._count()
+            self._open_stream(channel)
+            self._refresh()
 
     # these are for the window around it
 
@@ -812,4 +826,4 @@ class KickTab:
         for button in (self._account.sign_in, self._account.sign_out):
             # the browser belongs to the user for as long as it's open for something like that
             button.config(state="disabled" if self._signing_in else "normal")
-        self._way_box.enable(idle)
+        self._way_box.enable(not self._signing_in)

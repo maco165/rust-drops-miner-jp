@@ -980,8 +980,7 @@ def test_streams_that_stop(tmp_path, monkeypatch):
     # what the user has chosen is still there the next time
     app.stops = set()
     box = app.tab._way_box
-    # it's what's being used right now
-    assert not box.enabled
+    assert box.enabled
     for index, (way, name) in enumerate(kick_tab.WAY_NAMES.items()):
         app.tab.stop()
         assert app.tab._way_box.enabled
@@ -992,6 +991,30 @@ def test_streams_that_stop(tmp_path, monkeypatch):
         app.pass_time(1)
         box = app.tab._way_box
         assert app.did_now()[2:] == [f"a {way}"] and box.values[box.index] == name
+    app.close()
+
+
+def test_changing_the_way_while_watching(tmp_path, monkeypatch):
+    app = App(tmp_path, monkeypatch)
+    app.pass_time(10)
+    app.did_now()
+    box, seconds = app.tab._way_box, app.seconds()
+    box.choose(2)
+    # it's the same stream in another window, and the time goes on
+    assert app.did_now() == ["a corner"] and app.watching == "a を視聴中" and app.lamps[1] == "小さな窓で見ています"
+    app.pass_time(10, "now")
+    assert app.seconds() > seconds + 8 and State.load(app.path / "state.json").way == "corner"
+    # this one can't go on like that, so there's another one
+    app.stops = {("a", "hidden")}
+    box.choose(0)
+    assert app.did_now() == ["a hidden", "b hidden"] and app.watching == "b を視聴中"
+    # nothing opens just because of that
+    app.tab.stop()
+    app.did_now()
+    box.choose(1)
+    assert not app.did_now() and box.enabled
+    app.tab.start()
+    assert app.did_now() == ["login", "a minimized"]
     app.close()
 
 

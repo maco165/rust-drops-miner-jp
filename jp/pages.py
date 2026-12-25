@@ -33,7 +33,7 @@ TILE_WIDTH = 132
 MAX_NAMES = 5
 SETTINGS_WIDTH = 760
 AUTOSTART_WAYS = "しない", "窓を開く", "トレイに入れる"
-RESTART = "変更は、開き直すと反映されます。"
+RELOAD_DELAY = 1000  # ms
 PROJECT_URL = "https://github.com/maco165/rust-drops-miner-jp"
 
 
@@ -375,6 +375,7 @@ class SettingsPage(gui.SettingsPanel):
     def __init__(self, manager: gui.GUIManager, spare: ttk.Frame, master: ttk.Frame) -> None:
         super().__init__(manager, ttk.Frame(spare))
         self._look = look = manager.look
+        self._reload_timer: str | None = None
         master.rowconfigure(0, weight=1)
         master.columnconfigure(0, weight=1)
         page = ScrollPage(look, master)
@@ -427,14 +428,14 @@ class SettingsPage(gui.SettingsPanel):
         section = Section(everything, _("gui", "settings", "advanced", "name"))
         option = section.add(_("gui", "settings", "reload"), "キャンペーンと配信を、すぐに調べ直します。")
         option.put(look.button(option, "Plate", _("gui", "settings", "reload"), command=self._reload))
-        option = section.add("プロキシ", f"会社や学校などで要るときだけ入れます。{RESTART}")
+        option = section.add("プロキシ", "会社や学校などで要るときだけ入れます。変えると、Twitch につなぎ直します。")
         # the original one has written its own placeholder into the variable that it was given
         self._vars["proxy"] = tk.StringVar(option, str(self._settings.proxy))
         self._proxy = option.put(gui.PlaceholderEntry(
             option, validate="focusout", prefill="http://", textvariable=self._vars["proxy"], width=28,
             placeholder="http://アドレス:ポート", placeholdercolor=look.colors["muted"], style="Plate.TEntry",
         ))
-        self._proxy.config(validatecommand=partial(gui.proxy_validate, self._proxy, self._settings))
+        self._proxy.config(validatecommand=self._apply_proxy)
         warning = _("gui", "settings", "advanced", "warning"), _("gui", "settings", "advanced", "warning_text")
         section.add_note(' '.join(warning).replace('\n', ' '), role="Rust", space=(12, 4))
         for name, text in (
@@ -450,14 +451,34 @@ class SettingsPage(gui.SettingsPanel):
         variable = tk.IntVar(section, int(getattr(self._settings, name)))
         section.add_switch(title, text, variable, partial(self.update_option, name, variable))
 
+    def update_option(self, name: str, variable: tk.IntVar) -> None:
+        super().update_option(name, variable)
+        if name in ("enable_badges_emotes", "available_drops_check"):
+            # they decide what's loaded, so that has to be done again. Once is enough for several changes in a row.
+            if self._reload_timer is not None:
+                self._proxy.after_cancel(self._reload_timer)
+            self._reload_timer = self._proxy.after(RELOAD_DELAY, self._reload_twitch)
+
+    def _apply_proxy(self) -> bool:
+        before = self._settings.proxy
+        valid = gui.proxy_validate(self._proxy, self._settings)
+        if self._settings.proxy != before:
+            # what's connected already still goes through the old one
+            self._manager._twitch.change_state(State.RESTART)
+        return valid
+
     def _set_autostart(self) -> None:
         way = self._autostart.index
         self._vars["autostart"].set(way > 0)
         self._vars["tray"].set(way > 1)
         self.update_autostart()
 
-    def _reload(self) -> None:
+    def _reload_twitch(self) -> None:
+        self._reload_timer = None
         self._manager._twitch.change_state(State.INVENTORY_FETCH)
+
+    def _reload(self) -> None:
+        self._reload_twitch()
         if self._manager.kick is not None:
             self._manager.kick.load()
 

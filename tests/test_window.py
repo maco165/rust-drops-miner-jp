@@ -918,6 +918,41 @@ def test_starting_with_windows(run, monkeypatch, way, expected):
     run(check, autostart_tray=bool(expected[1]))
 
 
+def test_settings_work_right_away(run, monkeypatch):
+    import pages
+    monkeypatch.setattr(pages, "RELOAD_DELAY", 60)
+
+    async def check(manager: gui.GUIManager) -> None:
+        client, root = manager._twitch, manager._root
+        show(manager, SETTINGS)
+        boxes = {str(box.cget("text")): box for box in find_all(manager.tabs._pages[SETTINGS][0], "TCheckbutton")}
+        # these change what's loaded, and it's enough to do that once
+        for text in ("バッジとエモートに一部対応", "受け取れるドロップの追加確認", "バッジとエモートに一部対応"):
+            boxes[text].invoke()
+        assert not client.change_state.called
+        await asyncio.sleep(0.1)
+        settle(root)
+        client.change_state.assert_called_once_with(State.INVENTORY_FETCH)
+        client.change_state.reset_mock()
+        # everything has to be connected again for a proxy, but only for another one
+        entry = manager.settings._proxy
+        for text, expected in (("localhost:8080", 1), ("localhost:8080", 1), ('', 2), ("::", 2)):
+            entry.focus_force()
+            settle(root)
+            entry.delete(0, "end")
+            entry.insert("end", text)
+            root.focus_force()
+            settle(root)
+            assert client.change_state.call_count == expected, text
+        assert all(call.args == (State.RESTART,) for call in client.change_state.call_args_list)
+        assert not client.settings.proxy
+        # and nothing says that it has to be started again
+        texts = ' '.join(str(label.cget("text")) for label in find_all(manager.tabs._pages[SETTINGS][0], "TLabel"))
+        assert "開き直すと" not in texts and "再起動" not in texts
+
+    run(check)
+
+
 def test_reloading_is_for_both(run):
     async def check(manager: gui.GUIManager) -> None:
         loaded: list[str] = []
