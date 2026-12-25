@@ -73,7 +73,9 @@ _shown_levels: dict[str, int] = {}
 
 def hide(value: str) -> None:
     """Keeps this out of the log as well, both as it is and as a part of a cookie or an URL."""
-    _others.update((value, quote(value, safe='')))
+    # a real one is never that short, and it'd only hide ordinary numbers and words
+    if len(value) >= 8:
+        _others.update((value, quote(value, safe='')))
 
 
 def _current_values() -> set[str]:

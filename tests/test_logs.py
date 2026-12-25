@@ -131,6 +131,9 @@ def test_other_logins_are_removed_too(folder, monkeypatch):
     logs.hide("123456|made/up")
     logger.info("it's 123456|made/up, or 123456%7Cmade%2Fup in an address")
     assert f"it's {logs.MASK}, or {logs.MASK} in an address" in recorded(folder)
+    logs.hide("1")
+    logger.info("Reward 1 of 3")
+    assert "Reward 1 of 3" in recorded(folder)
 
 
 def test_ordinary_messages_are_not_changed():

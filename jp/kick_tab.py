@@ -141,7 +141,7 @@ class KickTab:
         self._unsure = 0.0
         # what Kick knows the user by - it's never saved or logged
         self._token: str | None = None
-        # set while the user has the browser
+        # set while the user has the browser, and while the login gets deleted
         self._signing_in = False
         # set when Kick doesn't know the user anymore
         self._logged_out = False
@@ -234,8 +234,13 @@ class KickTab:
             pass
 
     def _run_ticks(self) -> None:
-        self.tick()
-        self._root.after(1000, self._run_ticks)
+        delay = 60
+        try:
+            self.tick()
+            delay = 1
+        finally:
+            # a problem doesn't stop it for good, but it doesn't have to be in the log every second either
+            self._root.after(delay * 1000, self._run_ticks)
 
     def _run_results(self) -> None:
         # only this thread can touch the window
@@ -298,8 +303,14 @@ class KickTab:
     def sign_out(self) -> None:
         # this has to happen, no matter what else goes wrong
         self._token = self._known_at = None
-        self._fetch(self._browser.delete, self._on_browser)
+        # nothing else can use the browser until it's done
+        self._signing_in = True
+        self._fetch(self._browser.delete, self._on_sign_out)
         self.stop(close=False)
+
+    def _on_sign_out(self, result: Exception | None) -> None:
+        self._signing_in = False
+        self._on_browser(result)
 
     def _on_browser(self, result: Exception | None) -> bool:
         if result is not None:
@@ -346,7 +357,7 @@ class KickTab:
         if changed:
             # only Kick knows if these have been claimed already
             self._announced = self._find_ready()
-            if self._browser.ready and self._chooser is None and self._has_unclaimed():
+            if self._browser.ready and not self._signing_in and self._chooser is None and self._has_unclaimed():
                 self.start()
         self._refresh()
 

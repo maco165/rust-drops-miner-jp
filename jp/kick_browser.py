@@ -201,16 +201,16 @@ class Browser:
         browser can be controlled, and it ends right after that. It only listens to this program: if it used a
         port, every other one on this computer could ask it as well, even that of another user.
         """
-        attributes = win32security.SECURITY_ATTRIBUTES()
-        attributes.bInheritHandle = True
-        # one for each direction, and both of them have an end for reading and one for writing
-        their_input, output = win32pipe.CreatePipe(attributes, 0)
-        answers, their_output = win32pipe.CreatePipe(attributes, 0)
-        for handle in (output, answers):
-            win32api.SetHandleInformation(handle, win32con.HANDLE_FLAG_INHERIT, 0)
-        process = None
         with self._lock:
+            attributes = win32security.SECURITY_ATTRIBUTES()
+            attributes.bInheritHandle = True
+            # one for each direction, and both of them have an end for reading and one for writing
+            their_input, output = win32pipe.CreatePipe(attributes, 0)
+            answers, their_output = win32pipe.CreatePipe(attributes, 0)
+            process = None
             try:
+                for handle in (output, answers):
+                    win32api.SetHandleInformation(handle, win32con.HANDLE_FLAG_INHERIT, 0)
                 process = self._start(
                     "about:blank", win32con.SW_HIDE, "--headless=new", "--remote-debugging-pipe",
                     f"--remote-debugging-io-pipes={int(their_input)},{int(their_output)}", inherit=True,

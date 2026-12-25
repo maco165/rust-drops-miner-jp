@@ -47,6 +47,9 @@ PICTURE_SIZE = 80, 80
 # some of the other ones start another program to read them
 PICTURE_FORMATS = "PNG", "JPEG", "GIF", "WEBP"
 ACCEPTS_NOTIFICATIONS = 5  # QUNS_ACCEPTS_NOTIFICATIONS
+# Nothing takes a year to watch, and neither a file nor the window could handle just any number or date
+MAX_UNITS = 366 * 24 * 60
+FIRST_DATE, LAST_DATE = datetime(2000, 1, 1, tzinfo=timezone.utc), datetime(2100, 1, 1, tzinfo=timezone.utc)
 # The page of a stream stops it when it can't be seen, if it has been live for longer than about a day.
 # That's only what it looked like with a few of them.
 YOUNG = timedelta(days=1)
@@ -82,8 +85,15 @@ class Campaign:
 
 def _parse_date(text: str) -> datetime:
     date = datetime.fromisoformat(text.replace('Z', "+00:00"))
-    # these can't be compared with the other ones
-    return date if date.tzinfo is not None else date.replace(tzinfo=timezone.utc)
+    if date.tzinfo is None:
+        # these can't be compared with the other ones
+        date = date.replace(tzinfo=timezone.utc)
+    return min(max(date, FIRST_DATE), LAST_DATE)
+
+
+def _parse_units(value: object) -> int:
+    """Kick counts in minutes."""
+    return min(max(int(value or 0), 0), MAX_UNITS)  # type: ignore[call-overload]
 
 
 def _parse_picture(path: object) -> str:
@@ -103,8 +113,9 @@ def parse_campaigns(text: str) -> list[Campaign]:
             continue
         rewards = sorted(
             (Reward(
-                str(reward["name"]).strip(), int(reward["required_units"]) * 60, _parse_picture(reward.get("image_url"))
-            ) for reward in item.get("rewards") or () if int(reward["required_units"]) > 0),
+                str(reward["name"]).strip(), _parse_units(reward["required_units"]) * 60,
+                _parse_picture(reward.get("image_url")),
+            ) for reward in item.get("rewards") or () if _parse_units(reward["required_units"])),
             key=lambda reward: reward.seconds,
         )
         if rewards:
@@ -232,9 +243,9 @@ def parse_progress(text: str) -> dict[str, Progress]:
     """By the ID of the campaign. The ones that weren't watched yet are missing."""
     return {
         str(item["id"]): Progress(
-            int(item.get("progress_units") or 0) * 60,
+            _parse_units(item.get("progress_units")) * 60,
             frozenset(
-                int(reward["required_units"]) * 60
+                _parse_units(reward["required_units"]) * 60
                 for reward in item.get("rewards") or () if reward.get("claimed")
             ),
         )
@@ -360,11 +371,11 @@ class State:
         try:
             data = json.loads(path.read_text(encoding="utf8"))
             return cls(
-                {str(key): max(0.0, float(value)) for key, value in data["seconds"].items()},
+                {str(key): min(max(0.0, float(value)), MAX_UNITS * 60) for key, value in data["seconds"].items()},
                 {str(key): {int(value) for value in values} for key, values in data["claimed"].items()},
                 str(data["way"]),
             )
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             return cls()
 
     def save(self, path: Path) -> None:

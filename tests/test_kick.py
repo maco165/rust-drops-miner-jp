@@ -107,7 +107,14 @@ def test_campaigns():
         item("none", rewards=((0, "Nothing"),)),
     ]}))
     assert odd.rewards == (Reward("Box", 3600),) and odd.ends_at == datetime(2027, 1, 7, 19, tzinfo=timezone.utc)
-    odd.is_active(datetime.now(timezone.utc))
+    # numbers and dates like these can't be saved, or shown
+    odd, = kick_drops.parse_campaigns(json.dumps({"data": [
+        item("odd", ends_at="9999-12-31T23:59:59Z", rewards=((10**400, "Box"),)),
+    ]}))
+    assert odd.is_active(datetime.now(timezone.utc)) and odd.ends_at.astimezone().year in (2099, 2100)
+    assert odd.seconds == kick_drops.MAX_UNITS * 60
+    progress = kick_drops.parse_progress(json.dumps({"data": [{"id": "odd", "progress_units": 10**400}]}))
+    assert progress == {"odd": Progress(kick_drops.MAX_UNITS * 60)}
 
 
 def test_progress():
@@ -210,6 +217,10 @@ def test_state(tmp_path):
     for broken in ("{", "[]", '{"seconds": 5}', '{"campaign_id": "x", "seconds": 5.0, "claimed": ["Hat"], "way": "hidden"}'):
         path.write_text(broken, encoding="utf8")
         assert State.load(path) == State()
+    # numbers that can't be shown would keep the whole application from starting
+    for number, expected in ((10**400, {}), (float("inf"), {"a": kick_drops.MAX_UNITS * 60}), (float("nan"), {"a": 0})):
+        path.write_text(json.dumps({"seconds": {"a": number}, "claimed": {}, "way": ""}), encoding="utf8")
+        assert State.load(path).seconds == expected
     assert list(tmp_path.iterdir()) == [path]
 
 
@@ -879,13 +890,41 @@ def test_logging_out(tmp_path, monkeypatch):
     app.browser.ready = True
     app.tab.start()
     assert "login" in app.did_now() and app.tab._token is not None
-    stop = app.tab.stop
+    stop, fetch, waiting = app.tab.stop, app.tab._fetch, []
+    monkeypatch.setattr(app.tab, "_fetch", lambda *args: waiting.append(args))
     monkeypatch.setattr(app.tab, "stop", MagicMock(side_effect=ZeroDivisionError))
     with pytest.raises(ZeroDivisionError):
         app.tab.sign_out()
-    assert app.tab._token is None and app.did_now() == ["delete"]
+    assert app.tab._token is None
+    # nothing can be started until it's done, not even by itself
+    assert app.tab._signing_in
+    app.tab._refresh()
+    assert app.buttons[1] == "disabled" and app.login[2] == "disabled"
     monkeypatch.setattr(app.tab, "stop", stop)
+    app.tab._chooser = None
+    app.tab.show([campaign("other")])
+    assert app.tab._chooser is None and not app.did_now()
+    monkeypatch.setattr(app.tab, "_fetch", fetch)
+    fetch(*waiting[0])
+    assert app.did_now() == ["delete"] and not app.tab._signing_in
     app.close()
+
+
+def test_one_problem_does_not_stop_it(tmp_path, monkeypatch):
+    app = App(tmp_path, monkeypatch)
+    delays: list[int] = []
+    monkeypatch.setattr(app.tab, "_root", SimpleNamespace(after=lambda delay, _func: delays.append(delay)))
+    tick = app.tab.tick
+    app.tab.tick = MagicMock(side_effect=ZeroDivisionError)
+    with pytest.raises(ZeroDivisionError):
+        app.tab._run_ticks()
+    app.tab.tick = lambda: None
+    app.tab._run_ticks()
+    assert delays == [60_000, 1000]
+    app.tab.tick = tick
+    monkeypatch.undo()
+    _.set_language("日本語")
+    app.root.destroy()
 
 
 def test_login_is_never_in_the_log(tmp_path, monkeypatch):
