@@ -357,6 +357,9 @@ class Progress(gui.CampaignProgress):
 
     def display(self, drop: TimedDrop | None, *, countdown: bool = True, subone: bool = False) -> None:
         super().display(drop, countdown=countdown, subone=subone)
+        # there's a space at the start, and the small view would show it
+        percentage = self._vars["drop"]["percentage"]
+        percentage.set(percentage.get().strip())
         self.refresh()
 
     def refresh(self) -> None:
