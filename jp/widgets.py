@@ -136,6 +136,8 @@ class Painted(tk.Canvas):
     """It's drawn again whenever its size or the colours change."""
 
     def __init__(self, master: tk.Misc, surface: str, **options: Any) -> None:
+        # Tk would let the keyboard stop at all of them, just because of the events below
+        options.setdefault("takefocus", False)
         super().__init__(master, borderwidth=0, highlightthickness=0, **options)
         self._look = get_look(master)
         self._surface = surface

@@ -950,6 +950,24 @@ def test_keyboard_reaches_everything(run):
     run(check)
 
 
+def test_keyboard_only_stops_at_what_can_be_used(run):
+    async def check(manager: gui.GUIManager) -> None:
+        root = manager._root
+        for number in (TWITCH, KICK) if manager.kick is not None else (TWITCH,):
+            show(manager, number)
+            root.focus_force()
+            settle(root)
+            stops, widget = [], root
+            while (widget := widget.tk_focusNext()) is not None and widget not in stops:
+                stops.append(widget)
+            assert manager.tabs.switch in stops and len(stops) >= 5
+            for widget in stops:
+                assert not isinstance(widget, (widgets.Bar, widgets.BigTime)), widget
+                assert not isinstance(widget, widgets.RowList) or widget._get_actions(), widget
+
+    run(check)
+
+
 def test_choosing_a_language(run):
     async def check(manager: gui.GUIManager) -> None:
         settings, languages = manager._twitch.settings, manager.settings.languages
