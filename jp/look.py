@@ -91,6 +91,13 @@ class Look:
         style.theme_create(THEME, "default")
         style.theme_use(THEME)
         self._make_styles()
+        # the ring around a button is for those who use the keyboard, and pressing it with the mouse would leave one
+        for name in ("TButton", "TCheckbutton"):
+            root.bind_class(name, "<ButtonPress-1>", self._drop_focus, True)
+
+    @staticmethod
+    def _drop_focus(event: tk.Event[ttk.Widget]) -> None:
+        event.widget.winfo_toplevel().focus_set()
 
     # the colours
 

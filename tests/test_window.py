@@ -726,6 +726,27 @@ def test_scrolling_does_not_choose_another_language(run):
     run(check)
 
 
+def test_ring_is_only_for_the_keyboard(run):
+    async def check(manager: gui.GUIManager) -> None:
+        root = manager._root
+        show(manager, SETTINGS)
+        root.focus_force()
+        page = manager.tabs._pages[SETTINGS][0]
+        box = next(box for box in find_all(page, "TCheckbutton") if box.cget("text") == "起動時に小さく表示")
+        button = manager.tabs._pages[INVENTORY][2]
+        before = manager._twitch.settings.compact
+        for widget in (box, button):
+            click(widget, (0, 0, widget.winfo_width(), widget.winfo_height()))
+            assert str(root.tk.call("focus")) == str(root), widget
+        # they still do what they're for
+        assert manager._twitch.settings.compact is not before and manager.tabs.current_tab() == INVENTORY
+        button.focus_force()
+        settle(root)
+        assert button.instate(["focus"])
+
+    run(check)
+
+
 def test_updates_while_a_list_is_open(run):
     """Python doesn't know the widget that has the focus then."""
     async def check(manager: gui.GUIManager) -> None:
