@@ -399,6 +399,9 @@ def test_browser_closed_too_early(server, browser, monkeypatch):
 
 
 def test_browser_reads_the_login(server, browser, monkeypatch):
+    commands: list[str] = []
+    create = win32process.CreateProcess
+    monkeypatch.setattr(win32process, "CreateProcess", lambda *args: commands.append(args[1]) or create(*args))
     monkeypatch.setattr(kick_browser, "DOMAIN", "127.0.0.1")
     assert browser.play(f"{server.url}/a", kick_browser.CORNER) is True
     assert browser.read_login() is None and browser._find_process() is None
@@ -406,15 +409,47 @@ def test_browser_reads_the_login(server, browser, monkeypatch):
     browser.close()
     server.asked.clear()
     assert browser.read_login() == "12|made-up" and browser._find_process() is None
-    # no website was open in the meantime
-    assert not server.asked
+    # no website was open in the meantime, and nobody else could have asked for it
+    assert not server.asked and "--remote-debugging-pipe" in commands[-1]
+    assert not [command for command in commands if "remote-debugging-port" in command]
+    assert not (browser._folder / "DevToolsActivePort").exists()
     # the login of another website isn't the right one
     monkeypatch.setattr(kick_browser, "DOMAIN", "kick.com")
     assert browser.read_login() is None
     # it's really gone after it was deleted, and the browser still works
     monkeypatch.setattr(kick_browser, "DOMAIN", "127.0.0.1")
+    other = browser._folder / "Profile 1" / "Network" / "Cookies"
+    other.parent.mkdir(parents=True)
+    other.touch()
     browser.delete()
+    assert not other.exists()
     assert browser.play(f"{server.url}/a", kick_browser.CORNER) is True and browser.read_login() is None
+
+
+def test_browser_without_an_answer(browser, monkeypatch):
+    """It has no window, so nobody could close it by hand."""
+    def fail(_answers):
+        raise ValueError("12|made-up")
+
+    get_answer = Browser._get_answer
+    for answer, seconds in ((fail, kick_browser.CLOSE_TIME), (fail, 0), (lambda _answers: {}, 0)):
+        monkeypatch.setattr(Browser, "_get_answer", staticmethod(answer))
+        monkeypatch.setattr(kick_browser, "CLOSE_TIME", seconds)
+        with pytest.raises(BrowserError) as caught:
+            browser.read_login()
+        assert "made-up" not in str(caught.value) and caught.value.__cause__ is None
+        end = time.monotonic() + 5
+        while browser._find_process() is not None and time.monotonic() < end:
+            time.sleep(0.05)
+        assert browser._find_process() is None
+    # nothing comes at all
+    monkeypatch.setattr(kick_browser, "CLOSE_TIME", 15)
+    monkeypatch.setattr(Browser, "_get_answer", staticmethod(get_answer))
+    monkeypatch.setattr(Browser, "_tell", staticmethod(lambda output, method: None))
+    monkeypatch.setattr(kick_browser, "WINDOW_TIME", 1)
+    with pytest.raises(BrowserError, match="返事がありませんでした"):
+        browser.read_login()
+    assert browser._find_process() is None
 
 
 def test_browser_is_never_left_behind(server, browser):

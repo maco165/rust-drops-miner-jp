@@ -18,21 +18,26 @@ import json
 import time
 import winreg
 import shutil
-import asyncio
 import threading
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote
+from typing import Any, TYPE_CHECKING
 
-import aiohttp
 import pythoncom
 import win32api
 import win32con
 import win32gui
 import win32job
+import win32file
+import win32pipe
 import win32event
 import win32process
+import win32security
 from win32com.client import GetObject
+
+if TYPE_CHECKING:
+    from _win32typing import PyHANDLE
 
 
 HOME_URL = "https://kick.com/"
@@ -101,7 +106,11 @@ class Browser:
         # nobody can see that a hidden one has been left behind, so Windows ends it together with this program
         self._job = win32job.CreateJobObject(None, '')
         limits = win32job.QueryInformationJobObject(self._job, win32job.JobObjectExtendedLimitInformation)
-        limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        limits["BasicLimitInformation"]["LimitFlags"] |= (
+            win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            # the rest of Chrome ends by itself then, but another program that was started from it stays
+            | win32job.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+        )
         win32job.SetInformationJobObject(self._job, win32job.JobObjectExtendedLimitInformation, limits)
 
     @property
@@ -133,26 +142,32 @@ class Browser:
         win32gui.EnumWindows(check, None)
         return found
 
-    def _open(self, url: str, show: int, *options: str, headless: bool = False) -> int:
+    def _start(self, url: str, show: int, *options: str, inherit: bool = False) -> PyHANDLE:
+        """Only one thread at a time can do this."""
+        self.close()
+        self._folder.parent.mkdir(exist_ok=True)
+        info = win32process.STARTUPINFO()
+        info.dwFlags = win32con.STARTF_USESHOWWINDOW
+        info.wShowWindow = show
+        command = [
+            # everything in here is only about this profile, so another one can't be the one that's opened
+            find_browser(), f"--user-data-dir={self._folder}", "--profile-directory=Default",
+            "--no-first-run", "--no-default-browser-check", *options, url,
+        ]
+        process, thread, *_ = win32process.CreateProcess(
+            None, subprocess.list2cmdline(command), None, None, inherit,
+            win32con.CREATE_SUSPENDED, None, None, info,
+        )
+        win32job.AssignProcessToJobObject(self._job, process)
+        win32process.ResumeThread(thread)
+        self._last = time.monotonic(), 0
+        return process
+
+    def _open(self, url: str, show: int, *options: str) -> int:
         with self._lock:
-            self.close()
-            self._folder.parent.mkdir(exist_ok=True)
-            info = win32process.STARTUPINFO()
-            info.dwFlags = win32con.STARTF_USESHOWWINDOW
-            info.wShowWindow = show
-            command = [
-                find_browser(), f"--user-data-dir={self._folder}",
-                "--no-first-run", "--no-default-browser-check", *options, url,
-            ]
-            process, thread, *_ = win32process.CreateProcess(
-                None, subprocess.list2cmdline(command), None, None, False,
-                win32con.CREATE_SUSPENDED, None, None, info,
-            )
-            win32job.AssignProcessToJobObject(self._job, process)
-            win32process.ResumeThread(thread)
-            self._last = time.monotonic(), 0
+            self._start(url, show, *options)
             end = time.monotonic() + WINDOW_TIME
-            while (self._find_process() is None) if headless else (not self._find_windows()):
+            while not self._find_windows():
                 if time.monotonic() > end:
                     raise BrowserError("専用の Chrome を開けませんでした。")
                 time.sleep(0.1)
@@ -183,41 +198,62 @@ class Browser:
     def read_login(self) -> str | None:
         """
         Returns what Kick knows the user by, or None if they aren't logged in. No website is open while the
-        browser can be controlled, and it's closed again right after that.
+        browser can be controlled, and it ends right after that. It only listens to this program: if it used a
+        port, every other one on this computer could ask it as well, even that of another user.
         """
-        # the browser writes down in here where it can be controlled
-        port_path = self._folder / "DevToolsActivePort"
-        port_path.unlink(missing_ok=True)
-        self._open(
-            "about:blank", win32con.SW_HIDE, "--headless=new", "--remote-debugging-port=0", headless=True
-        )
-        try:
-            return asyncio.run(self._read_login(port_path))
-        except (aiohttp.ClientError, OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
-            # without the details, because they could contain the login
-            raise BrowserError(f"ログインを確かめられませんでした ({type(exc).__name__})。") from None
+        attributes = win32security.SECURITY_ATTRIBUTES()
+        attributes.bInheritHandle = True
+        # one for each direction, and both of them have an end for reading and one for writing
+        their_input, output = win32pipe.CreatePipe(attributes, 0)
+        answers, their_output = win32pipe.CreatePipe(attributes, 0)
+        for handle in (output, answers):
+            win32api.SetHandleInformation(handle, win32con.HANDLE_FLAG_INHERIT, 0)
+        process = None
+        with self._lock:
+            try:
+                process = self._start(
+                    "about:blank", win32con.SW_HIDE, "--headless=new", "--remote-debugging-pipe",
+                    f"--remote-debugging-io-pipes={int(their_input)},{int(their_output)}", inherit=True,
+                )
+                # it has its own ones by now
+                their_input.Close()
+                their_output.Close()
+                self._tell(output, "Storage.getCookies")
+                cookies = self._get_answer(answers)["cookies"]
+                self._tell(output, "Browser.close")
+                return next((
+                    unquote(cookie["value"]) for cookie in cookies
+                    if cookie["name"] == LOGIN_COOKIE and cookie["domain"].lstrip('.') == DOMAIN and cookie["value"]
+                ), None)
+            except (win32api.error, ValueError, LookupError, TypeError) as exc:
+                # without the details, because they could contain the login
+                raise BrowserError(f"ログインを確かめられませんでした ({type(exc).__name__})。") from None
+            finally:
+                for handle in (their_input, their_output, output, answers):
+                    handle.Close()
+                if process is not None and (
+                    win32event.WaitForSingleObject(process, CLOSE_TIME * 1000) != win32event.WAIT_OBJECT_0
+                ):
+                    # nobody could close this one by hand, because it has no window
+                    win32process.TerminateProcess(process, 1)
+                    win32event.WaitForSingleObject(process, CLOSE_TIME * 1000)
 
-    async def _read_login(self, port_path: Path) -> str | None:
-        end = time.monotonic() + WINDOW_TIME
-        while not port_path.is_file() or len(lines := port_path.read_text("utf8").split()) < 2:
+    @staticmethod
+    def _tell(output: PyHANDLE, method: str) -> None:
+        win32file.WriteFile(output, json.dumps({"id": 1, "method": method}).encode() + b'\0')
+
+    @staticmethod
+    def _get_answer(answers: PyHANDLE) -> Any:
+        data, end = b'', time.monotonic() + WINDOW_TIME
+        while b'\0' not in data:
             if time.monotonic() > end:
-                raise BrowserError("専用の Chrome を開けませんでした。")
-            await asyncio.sleep(0.1)
-        async with aiohttp.ClientSession() as session, session.ws_connect(
-            f"ws://127.0.0.1:{int(lines[0])}{lines[1]}", max_msg_size=0
-        ) as socket:
-            await socket.send_json({"id": 1, "method": "Storage.getCookies"})
-            cookies = (await socket.receive_json(timeout=15))["result"]["cookies"]
-            await socket.send_json({"id": 2, "method": "Browser.close"})
-            process = self._find_process()
-            for _ in range(CLOSE_TIME * 10):
-                if process is None or self._find_process() != process:
-                    break
-                await asyncio.sleep(0.1)
-        return next((
-            unquote(cookie["value"]) for cookie in cookies
-            if cookie["name"] == LOGIN_COOKIE and cookie["domain"].lstrip('.') == DOMAIN and cookie["value"]
-        ), None)
+                raise BrowserError("専用の Chrome から返事がありませんでした。")
+            # reading would wait forever if there was nothing
+            if available := win32pipe.PeekNamedPipe(answers, 0)[1]:
+                data += win32file.ReadFile(answers, available)[1]
+            else:
+                time.sleep(0.05)
+        return json.loads(data.partition(b'\0')[0])["result"]
 
     def play(self, url: str, way: str) -> bool | None:
         """
@@ -304,6 +340,8 @@ class Browser:
                     path for path in self._folder.joinpath("Default").glob('*')
                     if path.name not in ("Preferences", "Secure Preferences")
                 ]
+                # the user could have added more of them
+                left += self._folder.glob("Profile *")
                 if not left:
                     return
                 for path in left:
