@@ -34,8 +34,8 @@ REPO_URL = "https://github.com/maco165/rust-drops-miner-jp"
 DIST_PATH = Path(ROOT, "dist", APP_NAME)
 SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
 SCRIPT = "bat" if sys.platform == "win32" else "sh"
-# GitHub replaces spaces in the names of released files
-ARCHIVE_PATH = Path(ROOT, "dist", f"{APP_NAME.replace(' ', '-')}-v{JP_VERSION}-{SYSTEM}" + (
+# GitHub replaces spaces in the names of released files, and the main version already has the one without 'Kick'
+ARCHIVE_PATH = Path(ROOT, "dist", f"{APP_NAME.replace(' ', '-')}-Kick-v{JP_VERSION}-{SYSTEM}" + (
     # a ZIP file made in here wouldn't keep the permission to run
     ".zip" if sys.platform == "win32" else f"-{platform.machine()}.tar.gz"
 ))
@@ -54,10 +54,10 @@ LICENSE_NAMES = {
     "pywin32": "BSD 形式 (Copyright Mark Hammond)",
 }
 NOTICE = """\
-Rust Drops Miner JP に同梱しているもの
+Rust Drops Miner JP (Kick 入りの試験版) に同梱しているもの
 
-使い方と注意 (使うと、Twitch のアカウントが停止されるおそれがあります):
-{repo_url}
+使い方と注意 (使うと、Twitch と Kick のアカウントが停止されるおそれがあります):
+{repo_url}/tree/kick
 
 このツール自身のコードは MIT License です (LICENSE.txt)。
 実行ファイルと _internal フォルダには、下の一覧の部品が入っています。AGPL-3.0 の zendriver を含むため、その全体を AGPL-3.0 の条件で配布します。
