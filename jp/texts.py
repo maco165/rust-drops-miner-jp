@@ -11,6 +11,7 @@ FINISHED = "全部見終わりました"
 ALL_CLAIMED = "いまある報酬は、全部受け取りました。新しい報酬が出たら、自動で始めます。"
 NO_CAMPAIGNS = "いまは、{} の Rust の Drops はありません。新しいものが出たら、自動で始めます。"
 CLAIMED = "受け取り済み"
+OPEN_CLAIM_PAGE = "受け取りのページを開く"
 CLAIM_URL = "https://kick.com/drops/inventory"
 # in place of the streams, for as long as nobody is logged in
 TWITCH_HELP = (

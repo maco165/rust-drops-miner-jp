@@ -68,6 +68,7 @@ ICONS: dict[str, tuple[Stroke, ...]] = {
     "close": (Stroke("M5.5 5.5l9 9M14.5 5.5l-9 9"),),
     "check": (Stroke("M4.5 10.5l3.5 3.5 7.5-8"),),
     "down": (Stroke("M6 8l4 4 4-4"),),
+    "fold": (Stroke("M6 12l4-4 4 4"),),
     "dot": (Stroke(_circle(10, 10, 4), 0, True),),
     "square": (Stroke(_box(4, 4, 12, 12, 4), 0, True),),
 }

@@ -23,10 +23,11 @@ from translate import _
 from compact import CompactView
 from taskbar import TaskbarProgress
 from pages import About, InventoryPage, SettingsPage
-from texts import ALL_CLAIMED, CLAIMED, FINISHED, NOTHING, NO_CAMPAIGNS, TWITCH_HELP, time_left
+from texts import ALL_CLAIMED, CLAIMED, FINISHED, NOTHING, NO_CAMPAIGNS, OPEN_CLAIM_PAGE, TWITCH_HELP, time_left
 from constants import WS_TOPICS_LIMIT, State
 from widgets import (
-    Account, Cell, Lamp, PlatformSwitch, ProgressCard, Row, Scroll, StreamList, make_footer, make_help, set_shown
+    Account, Action, Cell, Lamp, PlatformSwitch, ProgressCard, Row, Scroll, StreamList, make_footer, make_help,
+    set_shown,
 )
 if sys.platform == "win32":
     import winreg
@@ -38,6 +39,10 @@ if TYPE_CHECKING:
     from inventory import DropsCampaign, TimedDrop
 
 
+# it's only there to look like the one for Kick, because that happens by itself here
+CLAIM_ROW = Row('', height=44, cells=(Action(
+    lambda: None, OPEN_CLAIM_PAGE, "open", hint="Twitch の報酬は、自動で受け取ります", enabled=False
+),))
 SIZE = 1000, 628
 MIN_SIZE = 940, 580
 EDGE = 16
@@ -377,7 +382,7 @@ class Progress(gui.CampaignProgress):
             Row(campaign.name, strong=True, heading=True, height=30, cells=(
                 Cell(f"{counts} ・ 残り {self._find_time(self._vars['campaign']['remaining'])}", "muted"),
             )),
-            *(self._make_row(other, other is drop) for other in campaign.drops),
+            *(self._make_row(other, other is drop) for other in campaign.drops), CLAIM_ROW,
         ], drop.rewards_text())
 
     def _show_idle(self) -> None:
@@ -408,7 +413,7 @@ class Progress(gui.CampaignProgress):
             left = time_left(campaign.starts_at, campaign.ends_at, now)
             rows.append(Row(campaign.name, strong=True, heading=True, height=30, cells=(Cell(left, "muted"),)))
             rows += [self._make_row(drop, False) for drop in campaign.drops if drop.required_minutes > 0]
-        self.card.rewards.show(rows)
+        self.card.rewards.show([*rows, CLAIM_ROW])
 
     @staticmethod
     def _make_row(drop: TimedDrop, current: bool) -> Row:

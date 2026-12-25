@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
+from functools import partial
 from tkinter import messagebox, ttk
 from tkinter.font import Font, nametofont
 from dataclasses import dataclass, field
@@ -14,7 +15,7 @@ from PIL.ImageTk import PhotoImage
 
 import shapes
 from translate import _
-from look import ICON_SIZE, KINDS, SURFACES, Paint, Tip, get_look
+from look import DISABLED, DISABLED_TEXT, FIELD, ICON_SIZE, KINDS, SURFACES, Paint, Tip, get_look
 
 if TYPE_CHECKING:
     from collections import abc
@@ -131,30 +132,6 @@ class Scroll(ttk.Scrollbar):
         super().set(first, last)
 
 
-class ChoiceBox(ttk.Combobox):
-    """One of a few texts"""
-
-    def __init__(
-        self, master: tk.Misc, surface: str, values: list[str], command: abc.Callable[[], Any], **options: Any
-    ) -> None:
-        super().__init__(
-            master, values=values, state="readonly", style=f"{surface}.TCombobox", exportselection=False, **options
-        )
-        self._command = command
-        self.bind("<<ComboboxSelected>>", lambda event: self._choose())
-        # nobody wants to choose something else just by scrolling past it
-        for name in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.bind(name, self._pass_on)
-
-    def _choose(self) -> None:
-        self.selection_clear()
-        self._command()
-
-    def _pass_on(self, event: tk.Event[ChoiceBox]) -> str:
-        self.master.event_generate("<MouseWheel>", delta=event.delta or (120 if event.num == 4 else -120))
-        return "break"
-
-
 class Painted(tk.Canvas):
     """It's drawn again whenever its size or the colours change."""
 
@@ -182,7 +159,7 @@ class Painted(tk.Canvas):
         raise NotImplementedError
 
     def has_focus(self) -> bool:
-        # 'focus_get' fails while the list of a ttk.Combobox is open
+        # 'focus_get' fails for the widgets that Python doesn't know
         return str(self.tk.call("focus")) == str(self)
 
     def destroy(self) -> None:
@@ -254,6 +231,7 @@ class Action:
     hint: str = ''  # for those without a text
     kind: str = "Soft"
     key: str = ''
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -350,9 +328,11 @@ class RowList(Painted):
     # where everything is
 
     def _get_actions(self) -> list[tuple[int, Action]]:
+        """Only those that can be used"""
         return [
             (index, action) for index, row in enumerate(self.rows) for cell in row.cells
             for action in ((cell,) if isinstance(cell, Action) else cell if isinstance(cell, tuple) else ())
+            if action.enabled
         ]
 
     def _get_font(self, strong: bool) -> Font:
@@ -467,7 +447,7 @@ class RowList(Painted):
         left, top = right - width, middle - height // 2
         item = self.create_image(left, top, anchor="nw")
         self._spots.append(_Spot((left, top, right, top + height), action, item, surface))
-        paint = KINDS[action.kind][3]
+        paint = KINDS[action.kind][3] if action.enabled else DISABLED_TEXT
         if not action.text:
             self.create_image((left + right) // 2, middle, image=look.icon(action.icon, paint, surface))
         else:
@@ -486,8 +466,8 @@ class RowList(Painted):
             chosen = actions[min(self._chosen, len(actions) - 1)][1]
         for spot in self._spots:
             normal, hover, pressed, _text = KINDS[spot.action.kind]
-            paint: Paint = normal
-            if spot.action == self._hovered:
+            paint: Paint = normal if spot.action.enabled else DISABLED
+            if spot.action.enabled and spot.action == self._hovered:
                 paint = pressed if spot.action == self._pressed else hover
             width, height = spot.area[2] - spot.area[0], spot.area[3] - spot.area[1]
             self.itemconfigure(spot.item, image=self._look.round(
@@ -505,7 +485,7 @@ class RowList(Painted):
     def _hover(self, action: Action | None) -> None:
         if action != self._hovered:
             self._hovered = action
-            self.configure(cursor="hand2" if action is not None else '')
+            self.configure(cursor="hand2" if action is not None and action.enabled else '')
             if action is not None and action.hint:
                 self._tip.plan(action.hint)
             else:
@@ -520,7 +500,7 @@ class RowList(Painted):
     def _release(self, event: tk.Event[RowList]) -> None:
         pressed, self._pressed = self._pressed, None
         self._paint_spots()
-        if pressed is not None and self._find(event) == pressed:
+        if pressed is not None and pressed.enabled and self._find(event) == pressed:
             pressed.command()
 
     def _choose(self, step: int) -> None:
@@ -836,6 +816,118 @@ class Option(ttk.Frame):
     def put(self, widget: Widget, column: int = 1) -> Widget:
         widget.grid(column=column, row=0, rowspan=2, padx=(GAP, 0), sticky="e")
         return widget
+
+
+class Segments(Painted):
+    """A few texts next to each other, and one of them is chosen. It works like the switch at the top."""
+    HEIGHT, INSIDE, EDGE = 40, 32, 4
+
+    def __init__(
+        self, master: tk.Misc, surface: str, values: abc.Iterable[str], command: abc.Callable[[], Any]
+    ) -> None:
+        self.values = list(values)
+        self.index = 0
+        self.enabled = True
+        self._command = command
+        self._hovered: int | None = None
+        font, left = get_look(master).fonts["strong"], self.EDGE
+        self._areas: list[tuple[int, int]] = []
+        for text in self.values:
+            self._areas.append((left, left := left + font.measure(text) + 28))
+        super().__init__(
+            master, surface, width=left + self.EDGE, height=self.HEIGHT, takefocus=True, cursor="hand2"
+        )
+        self.bind("<Motion>", lambda event: self._hover(self._find(event.x)))
+        self.bind("<Leave>", lambda event: self._hover(None))
+        self.bind("<ButtonRelease-1>", lambda event: self.choose(self._find(event.x)))
+        self.bind("<Left>", lambda event: self.choose(max(self.index - 1, 0)))
+        self.bind("<Right>", lambda event: self.choose(min(self.index + 1, len(self.values) - 1)))
+
+    def enable(self, enabled: bool) -> None:
+        if enabled != self.enabled:
+            self.enabled = enabled
+            self.configure(takefocus=enabled, cursor="hand2" if enabled else '')
+            self.plan()
+
+    def select(self, index: int) -> None:
+        self.index = index
+        self.plan()
+
+    def choose(self, index: int | None) -> None:
+        """What the user does"""
+        if self.enabled and index is not None and index != self.index:
+            self.select(index)
+            self._command()
+
+    def draw(self, width: int, height: int) -> None:
+        look, surface = self._look, self._surface
+        self.create_image(0, 0, anchor="nw", image=look.round(
+            width, height, height / 2, FIELD if self.enabled else DISABLED, surface
+        ))
+        for index, ((left, right), text) in enumerate(zip(self._areas, self.values)):
+            selected = index == self.index
+            if selected or self.enabled and index == self._hovered:
+                strength = 1 if self.enabled and selected else 0.12
+                self.create_image(left, self.EDGE, anchor="nw", image=look.round(
+                    right - left, self.INSIDE, self.INSIDE / 2, ("ink", strength), surface,
+                    ring=selected and self.has_focus(), clear=True,
+                ))
+            color: Paint = DISABLED_TEXT if not self.enabled else "plate" if selected else "ink"
+            self.create_text(
+                (left + right) // 2, height // 2, text=text, font=look.fonts["strong"], fill=look.mix(color, surface)
+            )
+
+    def _find(self, x: int) -> int | None:
+        return next((index for index, (left, right) in enumerate(self._areas) if left <= x < right), None)
+
+    def _hover(self, index: int | None) -> None:
+        if index != self._hovered:
+            self._hovered = index
+            self.plan()
+
+
+class Choices(ttk.Frame):
+    """
+    For when there are too many texts to show them all the time. They unfold below the setting that they belong to,
+    and everything after that makes some space for them.
+    """
+    COLUMNS = 5
+
+    def __init__(
+        self, option: Option, values: abc.Iterable[str], chosen: str, command: abc.Callable[[str], Any]
+    ) -> None:
+        super().__init__(option, style="Plate.TFrame", padding=(0, 8, 0, 4))
+        self._look = look = get_look(option)
+        self._command = command
+        self.button = option.put(look.button(option, "Plate", chosen, icon="down", command=self.toggle))
+        self.button.config(compound="right", padding=(16, 0, 10, 0))
+        self.buttons: dict[str, ttk.Button] = {}
+        for index, value in enumerate(values):
+            self.buttons[value] = button = look.button(
+                self, "Plate", value, kind="Nav", command=partial(self._choose, value)
+            )
+            button.grid(column=index % self.COLUMNS, row=index // self.COLUMNS, sticky="ew", pady=2)
+        for column in range(self.COLUMNS):
+            self.columnconfigure(column, weight=1, uniform="choice")
+        self._show(chosen)
+        self.grid(column=0, row=2, columnspan=2, sticky="ew")
+        self.grid_remove()
+
+    def toggle(self) -> None:
+        unfolded = not self.winfo_manager()
+        set_shown(self, unfolded)
+        self._look.set_icon(self.button, "fold" if unfolded else "down")
+        self.button.config(compound="right")
+
+    def _show(self, chosen: str) -> None:
+        self.button.config(text=chosen)
+        for value, button in self.buttons.items():
+            button.state(["selected" if value == chosen else "!selected"])
+
+    def _choose(self, value: str) -> None:
+        self._show(value)
+        self.toggle()
+        self._command(value)
 
 
 class Account(Option):

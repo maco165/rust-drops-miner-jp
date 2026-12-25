@@ -17,8 +17,10 @@ import gui
 from translate import _
 from constants import State
 from version import JP_VERSION, __version__
-from texts import CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, TWITCH_SIGN_OUT
-from widgets import GAP, Account, ChoiceBox, LongLabel, Scroll, Section, ShortLabel, on_wheel, set_shown
+from texts import CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_SIGN_OUT
+from widgets import (
+    GAP, Account, Choices, LongLabel, Scroll, Section, Segments, ShortLabel, on_wheel, set_shown
+)
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -32,7 +34,6 @@ FOCUS_SPACE = 24  # around the widget that the keyboard has got to
 TILE_WIDTH = 132
 MAX_NAMES = 5
 SETTINGS_WIDTH = 760
-BOX_WIDTH = 16  # letters
 AUTOSTART_WAYS = "しない", "窓を開く", "トレイに入れる"
 RESTART = "変更は、開き直すと反映されます。"
 PROJECT_URL = "https://github.com/maco165/rust-drops-miner-jp"
@@ -69,8 +70,7 @@ class ScrollPage(tk.Canvas):
 
     def _follow(self, event: tk.Event[tk.Misc]) -> None:
         """The keyboard can get to something that's out of view."""
-        # the lists that boxes open aren't widgets of Python, and they're never out of view
-        if isinstance(event.widget, tk.Misc) and self.winfo_ismapped() and str(event.widget).startswith(f"{self.inside}."):
+        if self.winfo_ismapped() and str(event.widget).startswith(f"{self.inside}."):
             top = event.widget.winfo_rooty() - self.inside.winfo_rooty() - FOCUS_SPACE
             bottom = top + event.widget.winfo_height() + 2 * FOCUS_SPACE
             first, height = self.canvasy(0), self.winfo_height()
@@ -318,7 +318,7 @@ class InventoryPage(gui.InventoryOverview):
                 sorted(campaign.channels),
             )
             card.set_picture(self._game_picture or self._look.tile(108, 144, "square", "kick"))
-            card.add_link("受け取りのページを開く", CLAIM_URL, "Link")
+            card.add_link(OPEN_CLAIM_PAGE, CLAIM_URL, "Link")
             # their own pictures come a bit later, when they're there for the first time
             instead = self._look.tile(80, 80, "gift", "ink")
             self._kick_cards[campaign.id] = card, [
@@ -406,18 +406,16 @@ class SettingsPage(gui.SettingsPanel):
         section = Section(everything, "起動と表示")
         option = section.add("自動起動", "パソコンにサインインしたとき、自動で始めます。")
         ways = AUTOSTART_WAYS if gui.HAS_TRAY else AUTOSTART_WAYS[:2]
-        self._autostart = option.put(ChoiceBox(option, "Plate", list(ways), self._set_autostart, width=BOX_WIDTH))
-        self._autostart.current(
-            (2 if gui.HAS_TRAY and self._vars["tray"].get() else 1) if self._vars["autostart"].get() else 0
-        )
+        self._autostart = option.put(Segments(option, "Plate", ways, self._set_autostart))
+        if self._vars["autostart"].get():
+            self._autostart.select(2 if gui.HAS_TRAY and self._vars["tray"].get() else 1)
         self._add_option(section, "compact", "起動時に小さく表示", "進み具合だけの、小さな窓で始めます。")
         section.add_switch(
             _name("general", "dark_mode"), "画面を暗い色にします。", self._vars["dark_mode"], self.update_dark_mode
         )
-        option = section.add("言語", RESTART)
-        option.put(ChoiceBox(
-            option, "Plate", list(_.languages), self._set_language, textvariable=self._vars["language"], width=BOX_WIDTH
-        ))
+        self.languages = Choices(
+            section.add("言語", RESTART), _.languages, self._vars["language"].get(), self._set_language
+        )
 
         section = Section(everything, "お知らせ")
         if gui.HAS_TRAY:
@@ -457,11 +455,11 @@ class SettingsPage(gui.SettingsPanel):
         variable = tk.IntVar(section, int(getattr(self._settings, name)))
         section.add_switch(title, text, variable, partial(self.update_option, name, variable))
 
-    def _set_language(self) -> None:
-        self._settings.language = self._vars["language"].get()
+    def _set_language(self, language: str) -> None:
+        self._settings.language = language
 
     def _set_autostart(self) -> None:
-        way = self._autostart.current()
+        way = self._autostart.index
         self._vars["autostart"].set(way > 0)
         self._vars["tray"].set(way > 1)
         self.update_autostart()

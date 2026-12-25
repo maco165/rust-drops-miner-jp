@@ -217,28 +217,8 @@ class Look:
         style.configure("Link.TLabel", font=self.fonts["link"], foreground=colors["focus"])
         style.configure("Line.TFrame", background=self.mix(("ink", 0.12), "Plate"))
         root.configure(background=colors["plate"])
-        # these aren't a part of the styles, and only what's created later on gets to know about them
-        for pattern, color in (
-            ("*Toplevel.background", colors["plate"]),
-            ("*TCombobox*Listbox.background", colors["raised"]),
-            ("*TCombobox*Listbox.foreground", colors["ink"]),
-            ("*TCombobox*Listbox.selectBackground", colors["ink"]),
-            ("*TCombobox*Listbox.selectForeground", colors["plate"]),
-        ):
-            root.option_add(pattern, color)
-        root.option_add("*TCombobox*Listbox.font", "TkDefaultFont")
-        self._paint_lists(root)
-
-    def _paint_lists(self, widget: tk.Misc) -> None:
-        """The lists that boxes open, if they were open before"""
-        for child in widget.winfo_children():
-            self._paint_lists(child)
-            if child.winfo_class() == "TCombobox" and widget.tk.call("winfo", "exists", f"{child}.popdown.f.l"):
-                widget.tk.call(
-                    f"{child}.popdown.f.l", "configure", "-background", self.colors["raised"],
-                    "-foreground", self.colors["ink"], "-selectbackground", self.colors["ink"],
-                    "-selectforeground", self.colors["plate"],
-                )
+        # this isn't a part of the styles, and only what's created later on gets to know about it
+        root.option_add("*Toplevel.background", colors["plate"])
 
     def _make_element(
         self, name: str, normal: PhotoImage, *states: tuple[Any, ...], border: tuple[int, int], **options: Any
@@ -342,37 +322,22 @@ class Look:
             ("disabled", self.round(80, 40, 20, DISABLED, surface)),
             ("focus", self.round(80, 40, 20, FIELD, surface, ring=True)), border=(20, 19), width=40,
         )
-        arrow = self._make_element(
-            f"{surface}.arrow", self.icon("down", "ink", surface),
-            ("disabled", self.icon("down", DISABLED_TEXT, surface)), border=(0, 0),
-        )
-        style, entry, box = self.style, f"{surface}.TEntry", f"{surface}.TCombobox"
-        style.layout(entry, [(field, {"sticky": "nsew", "children": [
+        style, name = self.style, f"{surface}.TEntry"
+        style.layout(name, [(field, {"sticky": "nsew", "children": [
             ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})
-        ]})])
-        style.layout(box, [(field, {"sticky": "nsew", "children": [
-            ("Combobox.padding", {"sticky": "nsew", "children": [
-                (arrow, {"side": "right", "sticky": ''}), ("Combobox.textarea", {"sticky": "nsew"}),
-            ]})
         ]})])
 
         def paint() -> None:
-            colors, text = self.colors, self.mix(DISABLED_TEXT, surface)
-            for name in (entry, box):
-                style.configure(name, background=self.mix(SURFACES[surface], surface), foreground=colors["ink"])
-                style.map(name, foreground=[("disabled", text)], background=[], fieldbackground=[])
-            style.configure(entry, padding=(16, 9))
-            style.configure(box, padding=(16, 9, 10, 9))
-            # what's chosen isn't text that's about to be copied
+            style.configure(
+                name, background=self.mix(SURFACES[surface], surface), foreground=self.colors["ink"], padding=(16, 9)
+            )
             style.map(
-                box, foreground=[("disabled", text)], selectforeground=[("disabled", text), ("", colors["ink"])],
-                selectbackground=[("", self.mix(FIELD, surface))],
+                name, foreground=[("disabled", self.mix(DISABLED_TEXT, surface))], background=[], fieldbackground=[]
             )
 
         self._paint(paint)
         if surface == "Plate":
-            for name, default in ((entry, "TEntry"), (box, "TCombobox")):
-                style.layout(default, style.layout(name))
+            style.layout("TEntry", style.layout(name))
 
     # the buttons
 

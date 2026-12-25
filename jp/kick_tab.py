@@ -19,10 +19,11 @@ from look import get_look
 from utils import webopen
 from translate import _
 from widgets import (
-    Account, Action, Cell, ChoiceBox, Lamp, LongLabel, ProgressCard, Row, Section, StreamList, make_help, set_shown
+    Account, Action, Cell, Lamp, LongLabel, ProgressCard, Row, Section, Segments, StreamList, make_help, set_shown
 )
 from texts import (
-    ALL_CLAIMED, CLAIM_URL, CLAIMED, FINISHED, KICK_HELP, KICK_WARNING, NOTHING, NO_CAMPAIGNS, time_left
+    ALL_CLAIMED, CLAIM_URL, CLAIMED, FINISHED, KICK_HELP, KICK_WARNING, NOTHING, NO_CAMPAIGNS, OPEN_CLAIM_PAGE,
+    time_left,
 )
 from kick_browser import CORNER, HIDDEN, MINIMIZED, WAYS, Browser, BrowserError
 from kick_drops import (
@@ -65,9 +66,9 @@ ALL_WATCHED = "いまある報酬の時間は、全部見終わりました。�
 PAGE_OPENED = "受け取りのページを開きました。「受け取る」を押してください。"
 
 
-def duration(seconds: float) -> str:
-    minutes = int(seconds // 60)
-    return f"{minutes // 60}:{minutes % 60:02}"
+def clock(seconds: float) -> str:
+    minutes, rest = divmod(max(0, int(seconds)), 60)
+    return f"{minutes // 60}:{minutes % 60:02}:{rest:02}"
 
 
 class QualityGuide(tk.Toplevel):
@@ -188,8 +189,8 @@ class KickTab:
     def _make_options(self, section: Section) -> None:
         option = section.add("専用の Chrome の見方", "配信を再生する窓の置き方です。止めているときに変えられます。")
         look = get_look(option)
-        self._way_box = option.put(ChoiceBox(option, "Plate", list(WAY_NAMES.values()), self._save, width=16))
-        self._way_box.current(WAYS.index(self._state.way) if self._state.way in WAYS else 0)
+        self._way_box = option.put(Segments(option, "Plate", (WAY_NAMES[way] for way in WAYS), self._save))
+        self._way_box.select(WAYS.index(self._state.way) if self._state.way in WAYS else 0)
         self._quality_option = option = section.add("画質")
         self._quality = option.put(look.button(option, "Plate", "160p にする", command=self.add_quality))
         self._has_quality_label = option.put(look.label(
@@ -422,7 +423,7 @@ class KickTab:
         """Nothing would count without a login, so that comes first."""
         self._chooser = chooser = Chooser()
         self._preparing = True
-        self._way, self._stopped = WAYS[self._way_box.current()], 0
+        self._way, self._stopped = WAYS[self._way_box.index], 0
         self._visible.clear()
         self._say("Kick のログインを確かめています...")
         self._fetch(self._browser.read_login, lambda result: self._on_login(chooser, result))
@@ -646,7 +647,7 @@ class KickTab:
     # the window
 
     def _save(self) -> None:
-        self._state.way = WAYS[self._way_box.current()]
+        self._state.way = WAYS[self._way_box.index]
         try:
             self._state_path.parent.mkdir(exist_ok=True)
             self._state.save(self._state_path)
@@ -711,20 +712,19 @@ class KickTab:
         if campaign is None:
             self._card.show_numbers(NOTHING, '', 0, '', '')
         else:
-            seconds, total = self._seconds(campaign), campaign.seconds
+            seconds = self._seconds(campaign)
             reward = next((reward for reward in campaign.rewards if reward.seconds > seconds), None)
-            share = min(seconds / total, 1)
-            if self._known_at is not None:
-                source = f"{self._known_at:%H:%M} に Kick の値に合わせました"
+            # Kick has said that before, if all of them are claimed
+            tail = " (目安)" if self._known_at is None and self._has_unclaimed() else ''
+            if reward is None:
+                share, minutes = 1.0, campaign.seconds // 60
+                self._card.show_numbers(FINISHED, "0:00", share, "100%", f"{minutes} / {minutes} 分{tail}")
             else:
-                # Kick has said that before, if all of them are claimed
-                source = "目安です" if self._has_unclaimed() else ''
-            self._card.show_numbers(
-                reward.name if reward is not None else FINISHED,
-                self._get_left(reward.seconds if reward is not None else 0, seconds), share,
-                f"{duration(seconds)} / {duration(total)}",
-                source,
-            )
+                share = seconds / reward.seconds
+                self._card.show_numbers(
+                    reward.name, clock(reward.seconds - seconds), share, f"{share:.1%}",
+                    f"{int(seconds // 60)} / {reward.seconds // 60} 分{tail}",
+                )
             percentage = f"{share:.0%}"
         self._show_state(percentage, bool(self._find_ready()))
 
@@ -741,22 +741,20 @@ class KickTab:
                 ))
         return rows
 
-    @staticmethod
-    def _get_left(needed: int, seconds: float) -> str:
-        # rounded up, so that it doesn't get to zero too early
-        return duration(max(0, needed - seconds) + 59)
-
     def _make_rows(self, current: Campaign | None) -> list[Row]:
         now, ready, rows = datetime.now(timezone.utc), self._find_ready(), []
-        button = Action(lambda: webopen(CLAIM_URL), "受け取りのページを開く", "open", kind="Kick")
+        button = Action(lambda: webopen(CLAIM_URL), OPEN_CLAIM_PAGE, "open", kind="Kick")
         # one of them is enough, because the page is the same for all of the rewards
         cell: Action | Cell = button
         for campaign in self._campaigns:
             name = f"{campaign.name} (配信者の指定あり)" if campaign.channels else campaign.name
-            left = time_left(campaign.starts_at, campaign.ends_at, now)
-            rows.append(Row(name, strong=True, heading=True, height=30, cells=(Cell(left, "muted"),)))
             seconds, claimed = self._seconds(campaign), self._state.claimed.get(campaign.id, ())
             following = campaign is current
+            left = time_left(campaign.starts_at, campaign.ends_at, now)
+            if following and self._chooser is not None and seconds < campaign.seconds:
+                done = sum(reward.seconds in claimed for reward in campaign.rewards)
+                left = f"{done} / {len(campaign.rewards)} ・ 残り {clock(campaign.seconds - seconds)}"
+            rows.append(Row(name, strong=True, heading=True, height=30, cells=(Cell(left, "muted"),)))
             for reward in campaign.rewards:
                 if reward.seconds in claimed:
                     row = Row(reward.name, icon="done", icon_color="muted", color="muted", cells=(
@@ -766,12 +764,12 @@ class KickTab:
                     row = Row(reward.name, icon="gift", icon_color="kick", strong=True, height=44, cells=(cell,))
                     cell = Cell("受け取れます" if self._known_at is not None else "受け取れるはず", strong=True)
                 else:
-                    left = f"あと {self._get_left(reward.seconds, seconds)}"
+                    share = f"{min(seconds / reward.seconds, 1):.1%}"
                     if following:
-                        row = Row(reward.name, icon="now", icon_color="kick", strong=True, cells=(Cell(left, strong=True),))
+                        row = Row(reward.name, icon="now", icon_color="kick", strong=True, cells=(Cell(share, strong=True),))
                         following = False
                     else:
-                        row = Row(reward.name, icon="later", icon_color="muted", color="muted", cells=(Cell(left, "muted"),))
+                        row = Row(reward.name, icon="later", icon_color="muted", color="muted", cells=(Cell(share, "muted"),))
                 rows.append(row)
         if cell is button:
             # only Kick knows for sure, and there can be something left from an older campaign
@@ -814,4 +812,4 @@ class KickTab:
         for button in (self._account.sign_in, self._account.sign_out):
             # the browser belongs to the user for as long as it's open for something like that
             button.config(state="disabled" if self._signing_in else "normal")
-        self._way_box.config(state="readonly" if idle else "disabled")
+        self._way_box.enable(idle)

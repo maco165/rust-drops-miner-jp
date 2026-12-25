@@ -318,6 +318,58 @@ def test_wide_button_goes_below_a_long_name(root):
         assert table._tops == [0, height, height + 36] and table.winfo_height() == height + 36
 
 
+def test_segments(root):
+    chosen: list[int] = []
+    box = widgets.Segments(root, "Plate", ("one", "another one", "x"), lambda: chosen.append(box.index))
+    box.pack()
+    settle(root)
+    # it's as wide as the texts need
+    assert box.winfo_width() == box._areas[-1][1] + box.EDGE and box._areas[1][1] - box._areas[1][0] > box._areas[2][1] - box._areas[2][0]
+
+    def press(index: int) -> None:
+        left, right = box._areas[index]
+        click(box, (left, 0, right, box.HEIGHT))
+
+    press(1)
+    # nothing has changed then
+    press(1)
+    assert chosen == [1]
+    box.focus_force()
+    settle(root)
+    for key in ("<Right>", "<Right>", "<Left>", "<Left>", "<Left>"):
+        box.event_generate(key)
+    assert chosen == [1, 2, 1, 0]
+    # it can still be seen, but not changed
+    box.enable(False)
+    press(2)
+    box.event_generate("<Right>")
+    assert chosen == [1, 2, 1, 0] and str(box.cget("takefocus")) in ("0", "False")
+    box.enable(True)
+    press(2)
+    assert chosen[-1] == 2
+
+
+def test_buttons_that_cannot_be_used(root):
+    pressed: list[str] = []
+    table = RowList(root, "Plate", (0.5, 1), height=60)
+    table.pack(fill="x")
+    rows = [Row("row", cells=(
+        Action(lambda: pressed.append("off"), "off", hint="why", enabled=False), Action(lambda: pressed.append("on"), "on")
+    ))]
+    table.show(rows)
+    settle(root)
+    areas = {spot.action.text: spot.area for spot in table._spots}
+    click(table, areas["off"])
+    assert not pressed and not table.cget("cursor")
+    click(table, areas["on"])
+    assert pressed == ["on"] and table.cget("cursor") == "hand2"
+    # the keyboard doesn't stop there either
+    table.focus_force()
+    settle(root)
+    table.event_generate("<Return>")
+    assert pressed == ["on", "on"]
+
+
 ##############
 # THE WINDOW #
 ##############
@@ -367,8 +419,8 @@ def test_switching_between_twitch_and_kick(run):
 
 def test_progress(run):
     async def check(manager: gui.GUIManager) -> None:
-        card = manager.progress.card
-        assert card.title.text == "進めている報酬はありません" and not card.time.text and not card.rewards.rows
+        card, button = manager.progress.card, ('', '', "受け取りのページを開く")
+        assert card.title.text == "進めている報酬はありません" and not card.time.text and len(card.rewards.rows) == 1
         campaign = make_campaign()
         manager.display_drop(campaign.drops[1], countdown=False)
         settle(manager._root)
@@ -376,14 +428,24 @@ def test_progress(run):
         assert card.bar.share == pytest.approx(64 / 120) and card.detail.cget("text") == "64 / 120 分"
         assert [(row.text, row.icon, row.cells[0].text) for row in card.rewards.rows] == [
             ("Campaign", '', "1 / 3 ・ 残り 2:56:00"), ("Hat", "done", "受け取り済み"), ("Box", "now", "53.3%"),
-            ("Door", "later", "26.7%"),
+            ("Door", "later", "26.7%"), button,
         ]
         # another reward of the same campaign has changed
         campaign.drops[2].can_claim = True
         manager.inv.update_drop(campaign.drops[2])
         assert card.rewards.rows[3].icon == "gift"
         manager.clear_drop()
-        assert not card.rewards.rows and not card.time.text
+        assert [(row.text, row.icon, row.cells[0].text) for row in card.rewards.rows] == [button] and not card.time.text
+        # that one only shows that it isn't needed
+        show(manager, TWITCH)
+        rewards = card.rewards
+        (spot,) = rewards._spots
+        opened: list[str] = []
+        click(rewards, spot.area)
+        rewards.focus_force()
+        settle(manager._root)
+        rewards.event_generate("<Return>")
+        assert not opened and not rewards.cget("cursor") and str(rewards.cget("takefocus")) in ("0", "False")
 
     run(check)
 
@@ -400,7 +462,7 @@ def test_everything_is_watched(run):
         others = [make_campaign("later", active=False, upcoming=True), make_campaign("not linked", eligible=False)]
         client.inventory = others
         manager.clear_drop()
-        assert card.title.text == "進めている報酬はありません" and not card.message and not card.rewards.rows
+        assert card.title.text == "進めている報酬はありません" and not card.message and len(card.rewards.rows) == 1
         campaign = make_campaign("Rustmas", finished=True)
         for drop in campaign.drops:
             drop.is_claimed = True
@@ -409,7 +471,8 @@ def test_everything_is_watched(run):
         assert card.title.text == "全部見終わりました" and "全部受け取りました" in card.message and card.bar.share == 1
         assert (card.time.text, card.amount.cget("text"), card.detail.cget("text")) == ("0:00", "100%", "240 / 240 分")
         assert [(row.text, row.cells[0].text) for row in card.rewards.rows] == [
-            ("Rustmas", "あと 2 日"), ("Hat", "受け取り済み"), ("Box", "受け取り済み"), ("Door", "受け取り済み")
+            ("Rustmas", "あと 2 日"), ("Hat", "受け取り済み"), ("Box", "受け取り済み"), ("Door", "受け取り済み"),
+            ('', "受け取りのページを開く"),
         ]
         assert manager.tabs.switch.states["Twitch"] == ("100%", False)
         manager.compact.show()
@@ -847,11 +910,10 @@ def test_starting_with_windows(run, monkeypatch, way, expected):
     async def check(manager: gui.GUIManager) -> None:
         box = manager.settings._autostart
         # that's how it is already
-        assert box.get() == way
-        for other in box.cget("values"):
-            box.set(other)
-            box.event_generate("<<ComboboxSelected>>")
-        assert saved == [(0, 0), (1, 0), (1, 1)]
+        assert box.values[box.index] == way and not saved
+        for index in (*(other for other in range(3) if other != box.index), box.index):
+            box.choose(index)
+        assert sorted(saved) == [(0, 0), (1, 0), (1, 1)] and saved[-1] == expected
 
     run(check, autostart_tray=bool(expected[1]))
 
@@ -875,8 +937,9 @@ def test_keyboard_reaches_everything(run):
         show(manager, SETTINGS)
         canvas = page.winfo_children()[0]
         widgets_ = sorted(
-            (widget for kind in ("TButton", "TCheckbutton", "TCombobox", "TEntry") for widget in find_all(page, kind)
-             if widget.winfo_ismapped()), key=lambda widget: widget.winfo_rooty(),
+            (widget for kind in ("TButton", "TCheckbutton", "TEntry", "Canvas") for widget in find_all(page, kind)
+             if widget.winfo_ismapped() and (kind != "Canvas" or isinstance(widget, widgets.Segments))),
+            key=lambda widget: widget.winfo_rooty(),
         )
         for widget in (*widgets_, *reversed(widgets_)):
             widget.focus_force()
@@ -887,21 +950,31 @@ def test_keyboard_reaches_everything(run):
     run(check)
 
 
-def test_scrolling_does_not_choose_another_language(run):
+def test_choosing_a_language(run):
     async def check(manager: gui.GUIManager) -> None:
-        page = manager.tabs._pages[SETTINGS][0]
-        manager._root.geometry("{}x{}".format(*manager._root.minsize()))
+        settings, languages = manager._twitch.settings, manager.settings.languages
+        root, canvas = manager._root, manager.tabs._pages[SETTINGS][0].winfo_children()[0]
+        root.geometry("{}x{}".format(*root.minsize()))
         show(manager, SETTINGS)
-        canvas = page.winfo_children()[0]
-        box = next(box for box in find_all(page, "TCombobox") if box.get() == "日本語")
-        assert canvas.yview()[1] < 1
-        box.event_generate("<MouseWheel>", delta=-120)
-        settle(manager._root)
-        assert canvas.yview()[0] > 0 and box.get() == "日本語" == manager._twitch.settings.language
-        # it's still possible to do that on purpose
-        box.set("English")
-        box.event_generate("<<ComboboxSelected>>")
-        assert manager._twitch.settings.language == "English"
+        height = canvas._height
+        assert languages.button.cget("text") == "日本語" == settings.language and not languages.winfo_ismapped()
+        assert set(languages.buttons) == set(_.languages)
+        languages.button.invoke()
+        settle(root)
+        # they're on the page, and everything below them moves down
+        assert languages.winfo_ismapped() and canvas._height > height + 100
+        assert [name for name, button in languages.buttons.items() if button.instate(["selected"])] == ["日本語"]
+        # the wheel is for the page, and not for what's under the mouse
+        for widget in (languages.button, languages.buttons["Deutsch"], manager.settings._autostart):
+            before = canvas.canvasy(0)
+            widget.event_generate("<MouseWheel>", delta=-120)
+            settle(root)
+            assert canvas.canvasy(0) > before
+        assert settings.language == "日本語" and manager.settings._autostart.index == 0
+        languages.buttons["English"].invoke()
+        settle(root)
+        assert settings.language == "English" == languages.button.cget("text") and not languages.winfo_ismapped()
+        assert canvas._height == height
 
     run(check)
 
@@ -927,24 +1000,25 @@ def test_ring_is_only_for_the_keyboard(run):
     run(check)
 
 
-def test_updates_while_a_list_is_open(run):
-    """Python doesn't know the widget that has the focus then."""
+def test_updates_while_something_else_has_the_focus(run):
+    """Python doesn't know every widget. The message boxes on Linux are like that, for example."""
     async def check(manager: gui.GUIManager) -> None:
         root, switch = manager._root, manager.tabs.switch
         show(manager, SETTINGS)
-        box = find_all(manager.tabs._pages[SETTINGS][0], "TCombobox")[0]
         items = len(switch.find_all())
-        root.tk.call("ttk::combobox::Post", box)
-        root.focus_force()
-        root.tk.call("focus", "-force", f"{box}.popdown.f.l")
+        root.tk.call("toplevel", ".other")
+        root.tk.call("entry", ".other.entry")
+        root.tk.call("pack", ".other.entry")
         settle(root)
-        assert "popdown" in str(root.tk.call("focus"))
+        root.tk.call("focus", "-force", ".other.entry")
+        settle(root)
+        assert str(root.tk.call("focus")) == ".other.entry"
         manager.display_drop(make_campaign().drops[1], countdown=False)
         manager.channels.display(make_channel(1), add=True)
         settle(root)
         # one more, because now it says how far it is
         assert len(switch.find_all()) == items + 1
-        root.tk.call("ttk::combobox::Unpost", box)
+        root.tk.call("destroy", ".other")
 
     run(check)
 

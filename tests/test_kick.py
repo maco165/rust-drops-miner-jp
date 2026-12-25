@@ -596,10 +596,14 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     app.pass_time(1)
     # what Kick knows comes first
     assert app.did_now() == ["campaigns", "login", "a hidden"] and app.seconds() == 600
-    assert app.states == ["あと 0:20", "あと 0:50", "あと 2:50"]
+    assert app.states == ["33.3%", "16.7%", "5.6%"]
     assert app.watching == "a を視聴中" and not app.message
     assert app.lamps == ["Kick ログイン済み", "窓を隠しています"]
-    assert app.tab._card.title.text == "Early Hat" and app.tab._card.time.text == "0:20"
+    # it's written like on the page for Twitch
+    card = app.tab._card
+    assert card.title.text == "Early Hat" and card.time.text == "0:20:00" and card.bar.share == pytest.approx(1 / 3)
+    assert (card.amount.cget("text"), card.detail.cget("text")) == ("33.3%", "10 / 30 分")
+    assert app.rewards[0].cells[0].text == "0 / 3 ・ 残り 2:50:00"
     assert app.rewards[-1].cells[0].text == OPEN_PAGE and app.rewards[-1].cells[0].kind == "Soft"
     assert app.buttons == ["disabled", "disabled", "normal"]
     app.pass_time(1200, "now")
@@ -659,7 +663,10 @@ def test_everything_happens_by_itself(tmp_path, monkeypatch, caplog):
     assert app.did_now() == ["campaigns"] and all(state.startswith("受け取り済み") for state in app.states)
     # it says the same as before, even though it hasn't asked Kick this time
     assert app.watching == "アイドル" and "全部受け取りました" in app.message
-    assert app.tab._card.title.text == "全部見終わりました" and not app.tab._card.detail.cget("text")
+    card = app.tab._card
+    assert card.title.text == "全部見終わりました" and card.time.text == "0:00" and card.bar.share == 1
+    assert (card.amount.cget("text"), card.detail.cget("text")) == ("100%", "180 / 180 分")
+    assert app.rewards[0].cells[0].text == "あと 2 日"
     assert app.lamps == ["Kick ログイン済み", "配信は開いていません"]
     app.close()
     # the login isn't written down anywhere
@@ -673,7 +680,7 @@ def test_certain_streamers(tmp_path, monkeypatch):
     app = App(tmp_path, monkeypatch, campaigns=[special, campaign()])
     app.progress = {}
     app.pass_time(1)
-    assert app.did_now()[2:] == ["a hidden"] and app.states[0] == "あと 0:20"
+    assert app.did_now()[2:] == ["a hidden"] and app.states[0] == "0.0%"
     assert "配信者の指定あり" in app.rewards[0].text and app.rewards[0].heading
     app.live = ["a", "b", "moon"]
     app.pass_time(300, "now")
@@ -879,7 +886,7 @@ def test_kick_does_not_tell(tmp_path, monkeypatch):
     app.pass_time(1000)
     # nobody knows if the first one was claimed already, so the page doesn't open for it
     assert app.seconds() == 2900 and not app.did_now() and app.states[0] == OPEN_PAGE
-    assert "目安" in app.tab._card.detail.cget("text")
+    assert app.tab._card.detail.cget("text") == "48 / 60 分 (目安)"
     app.pass_time(700 + kick_tab.PAGE_DELAY)
     assert app.did_now() == [CLAIM_URL] and app.states[1] == "受け取れるはず"
     # Kick could be behind, so it goes on for a bit longer
@@ -972,15 +979,19 @@ def test_streams_that_stop(tmp_path, monkeypatch):
     assert "右下に出しておく" in app.message and app.lamps[1] == "小さな窓で見ています"
     # what the user has chosen is still there the next time
     app.stops = set()
-    for way, name in kick_tab.WAY_NAMES.items():
+    box = app.tab._way_box
+    # it's what's being used right now
+    assert not box.enabled
+    for index, (way, name) in enumerate(kick_tab.WAY_NAMES.items()):
         app.tab.stop()
-        app.tab._way_box.set(name)
-        app.tab._save()
+        assert app.tab._way_box.enabled
+        app.tab._way_box.choose(index)
         app.close()
         app.did_now()
         app.open()
         app.pass_time(1)
-        assert app.did_now()[2:] == [f"a {way}"] and app.tab._way_box.get() == name
+        box = app.tab._way_box
+        assert app.did_now()[2:] == [f"a {way}"] and box.values[box.index] == name
     app.close()
 
 
