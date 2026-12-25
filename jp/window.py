@@ -85,7 +85,7 @@ def build(manager: gui.GUIManager) -> None:
         manager.status.add_version(footer)
         manager.kick = KickTab(
             card, side, footer, manager.settings.kick, Path(gui.WORKING_DIR, "kick"),
-            partial(pages.switch.set, "Kick"), manager.inv.show_kick,
+            partial(pages.switch.set, "Kick"), manager.inv.show_kick, manager.inv.show_kick_pictures,
         )
     pages.show(home)
     root.minsize(*MIN_SIZE)

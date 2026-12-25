@@ -648,13 +648,13 @@ def test_inventory_of_kick(run, monkeypatch):
         show(manager, INVENTORY)
 
         def shown() -> list[str]:
-            return [name for name, (card, _labels) in page._kick_cards.items() if card.winfo_ismapped()]
+            return [name for name, (card, _tiles) in page._kick_cards.items() if card.winfo_ismapped()]
 
         assert shown() == ["now", "later", "done"] and page._headings["Kick"].winfo_ismapped()
         # there's nothing from Twitch
         assert not page._headings["Twitch"].winfo_ismapped() and not page._empty.winfo_ismapped()
-        card, labels = page._kick_cards["now"]
-        assert [label.cget("text") for label in labels] == [
+        card, tiles = page._kick_cards["now"]
+        assert [tile.state_label.cget("text") for tile in tiles] == [
             "受け取り済み ✔", "受け取り準備完了 ⏳", "240 分のうち 55.0%", "300 分"
         ]
         find_all(card, "TLabel")[-1].update()
@@ -663,10 +663,9 @@ def test_inventory_of_kick(run, monkeypatch):
         )
         assert opened == ["https://kick.com/drops/inventory"]
         # only the texts change, and not everything that's on the screen
-        states[0].rewards[2]
         newer = make("now", *states[0].rewards[:2], RewardState("Door", 240, 0.56, False, False), states[0].rewards[3])
         page.show_kick((CampaignState(states[0].campaign, newer.rewards), *states[1:]))
-        assert page._kick_cards["now"][0] is card and labels[2].cget("text") == "240 分のうち 56.0%"
+        assert page._kick_cards["now"][0] is card and tiles[2].state_label.cget("text") == "240 分のうち 56.0%"
         for name, expected in (("finished", ["now", "later"]), ("upcoming", ["now"])):
             page._filters[name].set(0)
             page.refresh()
@@ -675,6 +674,56 @@ def test_inventory_of_kick(run, monkeypatch):
         page.show_kick(())
         settle(manager._root)
         assert page._empty.winfo_ismapped() and not page._headings["Kick"].winfo_ismapped()
+
+    run(check)
+
+
+@windows_only
+def test_pictures_of_kick(run):
+    from kick_drops import Campaign, CampaignState, Reward, RewardState
+
+    async def check(manager: gui.GUIManager) -> None:
+        page, now = manager.inv, datetime.now(timezone.utc)
+        box = PhotoImage(Image.new("RGB", (108, 144)))
+        page._cache = SimpleNamespace(get=AsyncMock(return_value=box))
+
+        def make(name: str) -> CampaignState:
+            rewards = Reward("Hat", 3600, "hat"), Reward("Box", 7200, "box"), Reward("Door", 9000)
+            return CampaignState(
+                Campaign(name, name, now - timedelta(days=1), now + timedelta(days=3), rewards),
+                tuple(RewardState(reward.name, reward.seconds // 60, 0, False, False) for reward in rewards),
+            )
+
+        def pictures(name: str) -> list[str]:
+            return [str(tile.pictures[0].cget("image")[0]) for tile in page._kick_cards[name][1]]
+
+        def color(name: str) -> tuple[int, ...]:
+            return manager._root.tk.call(name, "get", 40, 40)
+
+        page.show_kick((make("one"),))
+        show(manager, INVENTORY)
+        instead = pictures("one")
+        # until they're there, all of them look the same
+        assert len(set(instead)) == 1 and str(page._kick_cards["one"][0]._picture.cget("image")[0]) != str(box)
+        page.show_kick_pictures({"hat": Image.new("RGBA", (80, 80), "red"), "gone": Image.new("RGBA", (80, 80))})
+        hat, *others = pictures("one")
+        assert color(hat) == (255, 0, 0) and others == instead[1:]
+        # the ones that come later are added
+        page.show_kick_pictures({"box": Image.new("RGBA", (80, 80), "blue")})
+        assert pictures("one")[0] == hat and color(pictures("one")[1]) == (0, 0, 255) and pictures("one")[2] == instead[2]
+        # it's the same game as on Twitch, and that one has a picture
+        await page.add_campaign(make_campaign())
+        assert str(page._kick_cards["one"][0]._picture.cget("image")[0]) == str(box)
+        # a new campaign has all of them at once
+        before = pictures("one")
+        page.show_kick((make("one"), make("two")))
+        settle(manager._root)
+        assert pictures("one") == pictures("two") == before
+        assert {str(card._picture.cget("image")[0]) for card, _tiles in page._kick_cards.values()} == {str(box)}
+        # even if Twitch is loading its own again
+        page.clear()
+        settle(manager._root)
+        assert pictures("one") == before and page._kick_cards["one"][0].winfo_ismapped()
 
     run(check)
 

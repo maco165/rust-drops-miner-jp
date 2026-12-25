@@ -11,6 +11,8 @@ from functools import partial
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from PIL.ImageTk import PhotoImage
+
 import gui
 from translate import _
 from texts import CLAIM_URL
@@ -19,7 +21,7 @@ from version import __version__
 from widgets import GAP, ChoiceBox, LongLabel, Scroll, ShortLabel, on_wheel, set_shown
 
 if TYPE_CHECKING:
-    from PIL.ImageTk import PhotoImage
+    from PIL.Image import Image
     from look import Look
     from inventory import DropsCampaign, TimedDrop
     from kick_drops import CampaignState, RewardState
@@ -66,6 +68,24 @@ class ScrollPage(tk.Canvas):
 ################
 # INVENTORY    #
 ################
+
+
+class RewardTile(ttk.Frame):
+    """Usually there's only one picture with its name, and how far it is below that."""
+
+    def __init__(self, look: Look, master: ttk.Frame, parts: list[tuple[str, PhotoImage]]) -> None:
+        super().__init__(master, style="Raised.TFrame")
+        self.columnconfigure(0, minsize=TILE_WIDTH)
+        self.pictures: list[ttk.Label] = []
+        for row, (name, image) in enumerate(parts):
+            picture = look.label(
+                self, "Raised", name, image=image, compound="top", wraplength=TILE_WIDTH - 8, justify="center",
+                anchor="n",
+            )
+            picture.grid(column=0, row=row)
+            self.pictures.append(picture)
+        self.state_label = look.label(self, "Raised", justify="center")
+        self.state_label.grid(column=0, row=len(parts))
 
 
 class CampaignCard(ttk.Frame):
@@ -122,19 +142,10 @@ class CampaignCard(ttk.Frame):
     def set_picture(self, image: PhotoImage) -> None:
         self._picture.config(image=image)
 
-    def add_reward(self, *parts: tuple[str, PhotoImage]) -> ttk.Label:
-        """Usually it's only one name and picture. Returns the label for how far it is."""
-        tile = self._look.frame(self._tiles, "Raised")
-        tile.columnconfigure(0, minsize=TILE_WIDTH)
-        for row, (name, image) in enumerate(parts):
-            self._look.label(
-                tile, "Raised", name, image=image, compound="top", wraplength=TILE_WIDTH - 8, justify="center",
-                anchor="n",
-            ).grid(column=0, row=row)
-        label = self._look.label(tile, "Raised", justify="center")
-        label.grid(column=0, row=len(parts))
+    def add_reward(self, *parts: tuple[str, PhotoImage]) -> RewardTile:
+        tile = RewardTile(self._look, self._tiles, list(parts))
         self._arrange(self._tiles.winfo_width())
-        return label
+        return tile
 
     def _arrange(self, width: int) -> None:
         """As many in a row as there's space for"""
@@ -192,14 +203,17 @@ class InventoryPage(gui.InventoryOverview):
         self._campaigns: dict[DropsCampaign, gui.CampaignDisplay] = {}
         self._drops: dict[str, ttk.Label] = {}
         self._kick: tuple[CampaignState, ...] = ()
-        self._kick_cards: dict[str, tuple[CampaignCard, list[ttk.Label]]] = {}
+        self._kick_cards: dict[str, tuple[CampaignCard, list[RewardTile]]] = {}
+        self._kick_pictures: dict[str, PhotoImage] = {}
+        # comes from Twitch, but it's the same game on Kick
+        self._game_picture: PhotoImage | None = None
         self._canvas_update()
 
     def _canvas_update(self, event: object = None) -> None:
         # the page notices changes by itself, so this is left for what's around the campaigns
         cards = {
             "Twitch": [entry["frame"] for entry in self._campaigns.values()],
-            "Kick": [card for card, _labels in self._kick_cards.values()],
+            "Kick": [card for card, _tiles in self._kick_cards.values()],
         }
         for platform, frames in cards.items():
             shown = any(frame.winfo_manager() for frame in frames)
@@ -242,14 +256,16 @@ class InventoryPage(gui.InventoryOverview):
             ).grid(column=2, row=1, sticky="w")
         else:
             card.add_link(_("gui", "inventory", "status", "not_linked"), campaign.link_url, "Bad")
-        card.set_picture(await self._cache.get(campaign.image_url, size=(108, 144)))
+        self._game_picture = picture = await self._cache.get(campaign.image_url, size=(108, 144))
+        for other in (card, *(kick_card for kick_card, _tiles in self._kick_cards.values())):
+            other.set_picture(picture)
         for drop in campaign.drops:
             images = await asyncio.gather(
                 *(self._cache.get(benefit.image_url, (80, 80)) for benefit in drop.benefits)
             )
             self._drops[drop.id] = label = card.add_reward(
                 *((benefit.name, image) for benefit, image in zip(drop.benefits, images))
-            )
+            ).state_label
             self.update_progress(drop, label)
         self._update_visibility(campaign)
         self._canvas_update()
@@ -276,7 +292,7 @@ class InventoryPage(gui.InventoryOverview):
             self._canvas_update()
 
     def _add_kick(self) -> None:
-        for card, _labels in self._kick_cards.values():
+        for card, _tiles in self._kick_cards.values():
             card.destroy()
         self._kick_cards.clear()
         for row, state in enumerate(self._kick):
@@ -285,17 +301,27 @@ class InventoryPage(gui.InventoryOverview):
                 self._look, self._sections["Kick"], row, campaign.name, campaign.starts_at, campaign.ends_at,
                 sorted(campaign.channels),
             )
-            # its pictures would come from yet another server
-            card.set_picture(self._look.tile(108, 144, "square", "kick"))
+            card.set_picture(self._game_picture or self._look.tile(108, 144, "square", "kick"))
             card.add_link("受け取りのページを開く", CLAIM_URL, "Link")
+            # their own pictures come a bit later, when they're there for the first time
+            instead = self._look.tile(80, 80, "gift", "ink")
             self._kick_cards[campaign.id] = card, [
-                card.add_reward((reward.name, self._look.tile(80, 80, "gift", "ink"))) for reward in state.rewards
+                card.add_reward((reward.name, self._kick_pictures.get(reward.picture, instead)))
+                for reward in campaign.rewards
             ]
+
+    def show_kick_pictures(self, pictures: dict[str, Image]) -> None:
+        for path, picture in pictures.items():
+            self._kick_pictures[path] = PhotoImage(picture, master=self._page)
+        for state in self._kick:
+            for reward, tile in zip(state.campaign.rewards, self._kick_cards[state.campaign.id][1]):
+                if (picture := self._kick_pictures.get(reward.picture)) is not None:
+                    tile.pictures[0].config(image=picture)
 
     def _update_kick(self) -> None:
         now = datetime.now(timezone.utc)
         for state in self._kick:
-            card, labels = self._kick_cards[state.campaign.id]
+            card, tiles = self._kick_cards[state.campaign.id]
             upcoming, expired = state.campaign.starts_at > now, state.campaign.ends_at <= now
             card.set_status("upcoming" if upcoming else "expired" if expired else "active")
             set_shown(card, not (
@@ -303,9 +329,9 @@ class InventoryPage(gui.InventoryOverview):
                 or expired and not self._filters["expired"].get()
                 or state.finished and not self._filters["finished"].get()
             ))
-            for reward, label in zip(state.rewards, labels):
+            for reward, tile in zip(state.rewards, tiles):
                 text, role = self._describe(reward)
-                label.config(text=text, style=f"{role}.Raised.TLabel")
+                tile.state_label.config(text=text, style=f"{role}.Raised.TLabel")
 
     @staticmethod
     def _describe(reward: RewardState) -> tuple[str, str]:

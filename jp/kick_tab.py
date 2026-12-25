@@ -30,6 +30,7 @@ from kick_drops import (
 if TYPE_CHECKING:
     from pathlib import Path
     from collections import abc
+    from PIL.Image import Image
 
 
 logger = logging.getLogger("TwitchDrops.kick")
@@ -115,11 +116,15 @@ class KickTab:
         show_state: abc.Callable[[str, bool], None],
         # all of it, for the page of the inventory
         show_inventory: abc.Callable[[tuple[CampaignState, ...]], None],
+        show_pictures: abc.Callable[[dict[str, Image]], None],
     ) -> None:
         self._root = card.winfo_toplevel()
         self._state_path = folder / "state.json"
         self._show_state = show_state
         self._show_inventory = show_inventory
+        self._show_pictures = show_pictures
+        # the ones that are there already
+        self._pictures: set[str] = set()
         self._browser = Browser(folder / "chrome")
         self._results: queue.SimpleQueue[tuple[abc.Callable[[Any], None], Any]] = queue.SimpleQueue()
         self._running = False
@@ -360,12 +365,27 @@ class KickTab:
         self._campaigns = campaigns
         self._loading = False
         self._load_problem = ''
+        self._load_pictures()
         if changed:
             # only Kick knows if these have been claimed already
             self._announced = self._find_ready()
             if self._browser.ready and self._chooser is None and self._has_unclaimed():
                 self.start()
         self._refresh()
+
+    def _load_pictures(self) -> None:
+        paths = {reward.picture for campaign in self._campaigns for reward in campaign.rewards if reward.picture}
+        if not paths <= self._pictures:
+            folder = self._state_path.with_name("pictures")
+            self._fetch(lambda: kick_drops.load_pictures(folder, paths), self._on_pictures)
+
+    def _on_pictures(self, result: dict[str, Image] | Exception) -> None:
+        if isinstance(result, Exception):
+            # the inventory can do without them, and the next time isn't far away
+            logger.warning(f"Kick: the pictures couldn't be loaded ({type(result).__name__})")
+        else:
+            self._pictures.update(result)
+            self._show_pictures(result)
 
     def _seconds(self, campaign: Campaign) -> float:
         return self._state.seconds.get(campaign.id, 0.0)

@@ -1,16 +1,20 @@
 """
 The Drops for Rust on Kick, as far as it goes without a window.
 
-The campaigns and the list of live streams are public. Only the progress needs a login, and that login goes
-nowhere else. The requests say what they are. If Kick refuses one, that's it: nothing in here gets around that.
+The campaigns, their pictures and the list of live streams are public. Only the progress needs a login, and that
+login goes nowhere else. The requests say what they are. If Kick refuses one, that's it: nothing in here gets around
+that.
 """
 from __future__ import annotations
 
+import io
 import re
 import sys
 import json
 import time
 import ctypes
+import hashlib
+import logging
 import urllib.request
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -18,10 +22,13 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import win32api
+from PIL import Image
 
 if TYPE_CHECKING:
     from collections import abc
 
+
+logger = logging.getLogger("TwitchDrops.kick")
 
 CHANNEL_URL = "https://kick.com/{}"
 RUST_ID = 13
@@ -33,6 +40,10 @@ TIMEOUT = 15  # seconds
 MAX_SIZE = 5 * 1024 * 1024
 CAMPAIGNS_URL = "https://web.kick.com/api/v1/drops/campaigns"
 PROGRESS_URL = "https://web.kick.com/api/v1/drops/progress"
+PICTURE_URL = "https://ext.cdn.kick.com/{}"
+PICTURE_SIZE = 80, 80
+# some of the other ones start another program to read them
+PICTURE_FORMATS = "PNG", "JPEG", "GIF", "WEBP"
 ACCEPTS_NOTIFICATIONS = 5  # QUNS_ACCEPTS_NOTIFICATIONS
 # The page of a stream stops it when it can't be seen, if it has been live for longer than about a day.
 # That's only what it looked like with a few of them.
@@ -43,6 +54,7 @@ YOUNG = timedelta(days=1)
 class Reward:
     name: str
     seconds: int  # of watching, counted from the start of the campaign
+    picture: str = ''  # a part of its address
 
 
 @dataclass(frozen=True)
@@ -70,6 +82,12 @@ def _parse_date(text: str) -> datetime:
     return datetime.fromisoformat(text.replace('Z', "+00:00"))
 
 
+def _parse_picture(path: object) -> str:
+    """It has to stay on the server that it's meant for."""
+    match = re.fullmatch(r"drops(?:/[\w-]+)+\.\w{3,4}", str(path), re.ASCII)
+    return match[0] if match is not None else ''
+
+
 def parse_campaigns(text: str) -> list[Campaign]:
     """
     Returns the ones for Rust that aren't over. Those that need certain streamers come first, because
@@ -80,8 +98,9 @@ def parse_campaigns(text: str) -> list[Campaign]:
         if (item.get("category") or {}).get("id") != RUST_ID or item.get("status") == "expired":
             continue
         rewards = sorted(
-            (Reward(str(reward["name"]).strip(), int(reward["required_units"]) * 60)
-             for reward in item.get("rewards") or ()),
+            (Reward(
+                str(reward["name"]).strip(), int(reward["required_units"]) * 60, _parse_picture(reward.get("image_url"))
+            ) for reward in item.get("rewards") or ()),
             key=lambda reward: reward.seconds,
         )
         if rewards:
@@ -139,12 +158,16 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirects)
 
 
-def _fetch(url: str, token: str | None = None) -> str:
+def _read(url: str, token: str | None = None) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "rust-kick-drops/1.0"})
     if token is not None:
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     with _opener.open(request, timeout=TIMEOUT) as response:
-        return response.read(MAX_SIZE).decode("utf8", errors="replace")
+        return response.read(MAX_SIZE)
+
+
+def _fetch(url: str, token: str | None = None) -> str:
+    return _read(url, token).decode("utf8", errors="replace")
 
 
 def fetch_campaigns() -> list[Campaign]:
@@ -153,6 +176,42 @@ def fetch_campaigns() -> list[Campaign]:
 
 def fetch_streams() -> list[Stream]:
     return parse_streams(_fetch(LIVE_URL))
+
+
+def load_pictures(folder: Path, paths: abc.Iterable[str]) -> dict[str, Image.Image]:
+    """
+    Each of them is downloaded only once, and stays in the folder until others are needed. Those that can't be
+    read are missing.
+    """
+    files = {path: folder / f"{hashlib.sha256(path.encode()).hexdigest()[:32]}.png" for path in paths}
+    pictures: dict[str, Image.Image] = {}
+    for path, file in files.items():
+        try:
+            pictures[path] = _load_picture(path, file)
+        except Exception as exc:
+            # there are many ways for a picture to be broken, and none of them matters for the other ones
+            logger.warning(f"Kick: a picture couldn't be read ({type(exc).__name__})")
+    for file in set(folder.glob("*.png")).difference(files.values()):
+        try:
+            file.unlink()
+        except OSError as exc:
+            logger.warning(f"Kick: an old picture couldn't be deleted ({type(exc).__name__})")
+    return pictures
+
+
+def _load_picture(path: str, file: Path) -> Image.Image:
+    if file.exists():
+        try:
+            with Image.open(file, formats=("PNG",)) as image:
+                return image.convert("RGBA")
+        except Exception:
+            # it's going to be replaced
+            pass
+    with Image.open(io.BytesIO(_read(PICTURE_URL.format(path))), formats=PICTURE_FORMATS) as image:
+        picture = image.convert("RGBA").resize(PICTURE_SIZE, Image.Resampling.LANCZOS)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    picture.save(file)
+    return picture
 
 
 @dataclass(frozen=True)

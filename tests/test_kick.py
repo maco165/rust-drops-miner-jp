@@ -3,6 +3,7 @@ Checks the tab for Kick. The pages are made up, and nothing connects anywhere el
 """
 from __future__ import annotations
 
+import io
 import sys
 import json
 import time
@@ -18,6 +19,7 @@ from unittest.mock import MagicMock
 from urllib.error import HTTPError
 
 import pytest
+from PIL import Image
 from yarl import URL
 
 if sys.platform != "win32":
@@ -39,6 +41,7 @@ from texts import CLAIM_URL
 from kick_drops import Campaign, Chooser, Progress, Reward, State, Stopwatch, Stream, Wanted, parse_streams
 
 REWARDS = (Reward("Early Hat", 1800), Reward("Tom's Box", 3600), Reward("Late Door", 10800))
+PICTURE_COLOR = 200, 30, 60, 255
 # the first reward that's ready has this button
 OPEN_PAGE = "受け取りのページを開く"
 
@@ -199,6 +202,12 @@ def test_state(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+def make_picture() -> bytes:
+    file = io.BytesIO()
+    Image.new("RGB", (160, 160), PICTURE_COLOR[:3]).save(file, "PNG")
+    return file.getvalue()
+
+
 @pytest.fixture
 def server():
     """A made-up website, with a stream that keeps on loading. Its first page logs the user in."""
@@ -212,7 +221,9 @@ def server():
                 self.send_header("Location", "/elsewhere")
                 self.end_headers()
                 return
-            content = bytes(200_000) if self.path.startswith("/data") else b"{}" if self.path in (
+            content = bytes(200_000) if self.path.startswith("/data") else make_picture() if self.path.startswith(
+                "/drops/good"
+            ) else b"{}" if self.path in (
                 "/campaigns", "/progress"
             ) else (
                 b"<title>made up</title><script>setInterval(() => {if (!(location.pathname === '/stops' && document.hidden))"
@@ -251,6 +262,58 @@ def test_login_goes_only_where_it_belongs(server, monkeypatch):
     with pytest.raises(HTTPError):
         kick_drops._fetch(f"{server.url}/moved", "made-up")
     assert [path for path, _ in server.asked] == ["/moved"]
+
+
+@pytest.mark.parametrize("path, expected", (
+    ("drops/reward-image/01m9-01m9_x.png", True), ("drops/a.webp", True),
+    # it would lead to somewhere else, or to something else
+    ("https://example.com/drops/a.png", False), ("//example.com/a.png", False), ("@example.com/a.png", False),
+    ("drops/../login.png", False), ("drops//a.png", False), ("/drops/a.png", False), ("drops/a.png?b=c", False),
+    ("drops/a.png#b", False), ("drops/a.png\n", False), ("drops/a%2e.png", False), ("drops/a", False), ("", False),
+    (None, False), (5, False),
+))
+def test_addresses_of_pictures(path, expected):
+    (found,) = kick_drops.parse_campaigns(json.dumps({"data": [{
+        "id": "now", "name": "now", "category": {"id": 13}, "starts_at": "2026-12-17T19:00:00Z",
+        "ends_at": "2027-01-07T19:00:00Z", "rewards": [{"name": "Hat", "required_units": 60, "image_url": path}],
+    }]}))
+    assert found.rewards == (Reward("Hat", 3600, path if expected else ''),)
+
+
+def test_pictures(server, monkeypatch, tmp_path):
+    monkeypatch.setattr(kick_drops, "PICTURE_URL", f"{server.url}/{{}}")
+    folder, paths = tmp_path / "pictures", ["drops/good/1.png", "drops/good/2.png"]
+
+    def load(*paths: str) -> tuple[list[str], list[str]]:
+        """Which ones are there, and which ones have been asked for"""
+        server.asked.clear()
+        pictures = kick_drops.load_pictures(folder, paths)
+        for picture in pictures.values():
+            assert picture.size == (80, 80) and picture.getpixel((40, 40)) == PICTURE_COLOR
+        # there's no login in it, and it says what it is
+        assert all(
+            "Authorization" not in headers and "Cookie" not in headers and headers["User-Agent"] == "rust-kick-drops/1.0"
+            for _path, headers in server.asked
+        )
+        return list(pictures), [path.removeprefix("/") for path, _headers in server.asked]
+
+    assert load(*paths) == (paths, paths)
+    # only once, even after starting again
+    assert load(*paths) == (paths, [])
+    # the page isn't a picture, and the other one leads away. The rest is still there.
+    assert load("drops/page.png", *paths, "moved") == (paths, ["drops/page.png", "moved"])
+    # one that got broken is replaced
+    files = sorted(folder.iterdir())
+    assert len(files) == 2
+    good = files[0].read_bytes()
+    for broken in (b"", b"nothing", good[:60], good[:-30]):
+        files[0].write_bytes(broken)
+        found, asked = load(*paths)
+        assert found == paths and len(asked) == 1 and files[0].read_bytes() == good
+    # and those that aren't needed anymore are deleted, but nothing else
+    (folder / "note.txt").touch()
+    assert load("drops/good/3.png") == (["drops/good/3.png"], ["drops/good/3.png"])
+    assert len(list(folder.glob("*.png"))) == 1 and (folder / "note.txt").exists()
 
 
 @pytest.fixture
@@ -388,6 +451,7 @@ class App:
         self.progress: dict[str, Progress] | Exception = {"now": Progress(600)}
         self.stops: set[tuple[str, str]] = set()
         self.inventory: list[tuple] = []
+        self.pictures: list[dict[str, Image.Image]] = []
         self.agree = self.receiving = self.good_moment = True
         self.minimized = self.quality = False
         self.now = 0.0
@@ -417,7 +481,8 @@ class App:
         for part in parts:
             part.grid()
         self.tab = kick_tab.KickTab(
-            *parts, self.path, lambda percentage, ready: self.marks.append(ready), self.inventory.append
+            *parts, self.path, lambda percentage, ready: self.marks.append(ready), self.inventory.append,
+            self.pictures.append,
         )
         self.tab._watch = Stopwatch(lambda: self.now)
         self.tab._fetch = self.fetch
@@ -718,6 +783,35 @@ def test_what_the_inventory_gets(tmp_path, monkeypatch):
     assert [(reward.claimed, reward.ready) for reward in now.rewards] == [(True, False), (False, False), (False, False)]
     assert [reward.ready for reward in special.rewards] == [True, True, False]
     assert now.rewards[1].progress == pytest.approx(1900 / 3600, abs=0.001)
+    app.close()
+
+
+def test_pictures_for_the_inventory(tmp_path, monkeypatch, caplog):
+    asked: list[tuple[str, set[str]]] = []
+    there = {"drops/hat.png"}
+
+    def load(folder, paths):
+        asked.append((folder.relative_to(tmp_path).as_posix(), set(paths)))
+        if not there:
+            raise OSError
+        return dict.fromkeys(there & set(paths), "a picture")
+
+    monkeypatch.setattr(kick_drops, "load_pictures", load)
+    both = {"drops/hat.png", "drops/box.png"}
+    rewards = Reward("Hat", 1800, "drops/hat.png"), Reward("Box", 3600, "drops/box.png"), Reward("Door", 7200)
+    app = App(tmp_path, monkeypatch, campaigns=[campaign(rewards=rewards)])
+    app.pass_time(1)
+    # one of them isn't there, so they're asked for again
+    assert asked == [("kick/pictures", both)] and app.pictures == [{"drops/hat.png": "a picture"}]
+    there.clear()
+    app.pass_time(kick_tab.LOAD_INTERVAL, "now")
+    assert len(asked) == 2 and len(app.pictures) == 1 and "pictures couldn't be loaded" in caplog.text
+    there.update(both)
+    app.pass_time(kick_tab.LOAD_INTERVAL, "now")
+    assert len(asked) == 3 and app.pictures[1:] == [dict.fromkeys(both, "a picture")]
+    # and now there's nothing left to ask for
+    app.pass_time(kick_tab.LOAD_INTERVAL, "now")
+    assert len(asked) == 3
     app.close()
 
 
