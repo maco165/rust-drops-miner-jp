@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from yarl import URL
 from PIL import Image
 
 import gui
@@ -69,6 +70,15 @@ def test_only_web_pages_are_opened(monkeypatch, link, opens):
     ("http://user:secretpw#tail@proxy.example:8080", False),
     ("http://proxy.example:99999", False),
     ("nonsense", False),
+    ("socks5://proxy.example:1080", False),
+    ("http://192.168.1.3:8080", True),
+    ("http://[::1]:8080", True),
+    # using these would end the application, instead of being a problem with the connection
+    ("http://192.168.1.300:8080", False),
+    ("http://192.168.1:8080", False),
+    ("http://192.168..1:8080", False),
+    ("http://proxy..example:8080", False),
+    (f"http://{'a' * 64}.example:8080", False),
 ])
 def test_mistake_in_proxy_is_not_recorded(root, tmp_path, monkeypatch, proxy, valid):
     handler = logs.DailyFileHandler(tmp_path)
@@ -76,7 +86,8 @@ def test_mistake_in_proxy_is_not_recorded(root, tmp_path, monkeypatch, proxy, va
     monkeypatch.setattr(tk.Tk, "report_callback_exception", logs._tk_hook)
     monkeypatch.setattr(sys, "__excepthook__", MagicMock())
     entry = MagicMock(get=MagicMock(return_value=proxy))
-    settings = SimpleNamespace(proxy=None)
+    before = URL("http://before.example:8080")
+    settings = SimpleNamespace(proxy=before)
     results = []
     # the same way as it happens in the window
     root.after(0, lambda: results.append(gui.proxy_validate(entry, settings)))
@@ -85,9 +96,45 @@ def test_mistake_in_proxy_is_not_recorded(root, tmp_path, monkeypatch, proxy, va
     logs.file_logger.removeHandler(handler)
     handler.close()
     assert results == [valid]
-    assert bool(settings.proxy) is valid
-    assert entry.clear.called is not valid
+    # it doesn't end up in connections without a proxy, and stays there to be corrected
+    assert settings.proxy == (URL(proxy) if valid else before)
+    assert not entry.clear.called
     assert not list(tmp_path.iterdir())
+
+
+def test_mistake_in_proxy_is_shown(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings_module, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings = settings_module.Settings(SimpleNamespace(tray=False, dump=False, logging_level=40))
+    right = "http://proxy.example:8080"
+
+    async def main() -> None:
+        manager = gui.GUIManager(MagicMock(settings=settings))
+        root, entry = manager._root, manager.settings._proxy
+        try:
+            root.deiconify()
+            manager.tabs._nb.select(2)
+            for text, shown, proxy, problem in (
+                ("proxy.example:8080", "proxy.example:8080", '', True),
+                (f" {right} ", right, right, False),
+                ("http://::", "http://::", right, True),
+                # the beginning is filled in by itself
+                ("http://", '', '', False),
+                ("::", "::", '', True),
+                ('', '', '', False),
+            ):
+                # the same as when it's typed in: go there, replace everything, and leave
+                entry._focus_in(None)
+                entry.replace(text)
+                entry.validate()
+                entry._focus_out(None)
+                root.update()
+                assert (entry.get(), str(settings.proxy)) == (shown, proxy)
+                assert manager.settings._proxy_problem.winfo_ismapped() == problem, text
+        finally:
+            manager.stop()
+            manager.close_window()
+
+    asyncio.run(main())
 
 
 def test_mistake_in_settings_file_is_not_recorded(tmp_path, monkeypatch):

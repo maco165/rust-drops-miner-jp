@@ -1327,8 +1327,7 @@ class Twitch:
     ) -> abc.AsyncIterator[aiohttp.ClientResponse]:
         session = await self.get_session()
         method = method.upper()
-        if self.settings.proxy and "proxy" not in kwargs:
-            kwargs["proxy"] = self.settings.proxy
+        own_proxy = "proxy" in kwargs
         logger.debug(f"Request: ({method=}, {url=}, {kwargs=})")
         session_timeout = timedelta(seconds=session.timeout.total or 0)
         backoff = ExponentialBackoff(maximum=3*60)
@@ -1341,6 +1340,9 @@ class Twitch:
                 and datetime.now(timezone.utc) >= (invalidate_after - session_timeout)
             ):
                 raise RequestInvalid()
+            if not own_proxy:
+                # the user can correct it while this is still trying
+                kwargs["proxy"] = self.settings.proxy or None
             try:
                 response: aiohttp.ClientResponse | None = None
                 response = await self.gui.coro_unless_closed(
@@ -1360,7 +1362,11 @@ class Twitch:
                 # for a case where SSL verification fails
                 raise
             except (
-                aiohttp.ClientConnectionError, asyncio.TimeoutError, aiohttp.ClientPayloadError
+                aiohttp.ClientConnectionError,
+                asyncio.TimeoutError,
+                aiohttp.ClientPayloadError,
+                # refused by the proxy, for example because of a wrong password
+                aiohttp.ClientHttpProxyError,
             ):
                 # connection problems, retry
                 if backoff.steps > 1:

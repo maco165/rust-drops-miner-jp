@@ -118,11 +118,9 @@ class Websocket:
     ) -> abc.AsyncGenerator[aiohttp.ClientWebSocketResponse, None]:
         session = await self._twitch.get_session()
         backoff = ExponentialBackoff(**kwargs)
-        if self._twitch.settings.proxy:
-            proxy = self._twitch.settings.proxy
-        else:
-            proxy = None
         for delay in backoff:
+            # the user can correct it while this is still trying
+            proxy = self._twitch.settings.proxy or None
             try:
                 async with session.ws_connect(ws_url, proxy=proxy) as websocket:
                     connected_at = time()

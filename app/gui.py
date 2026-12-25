@@ -13,6 +13,7 @@ from pathlib import Path
 from collections import abc
 from textwrap import dedent
 from math import log10, ceil
+from ipaddress import IPv4Address
 from dataclasses import dataclass
 from tkinter.font import Font, nametofont
 from functools import partial, cached_property
@@ -1620,16 +1621,27 @@ class InventoryOverview:
 def proxy_validate(entry: PlaceholderEntry, settings: Settings) -> bool:
     raw_url = entry.get().strip()
     entry.replace(raw_url)
+    # the beginning is filled in by itself, so that's the same as nothing
+    if re.fullmatch(r"(?:https?://)?", raw_url) is not None:
+        entry.clear()
+        settings.proxy = URL()
+        return True
     try:
         url = URL(raw_url)
-        valid = url.host is not None and url.port is not None
+        host = url.raw_host or ''
+        valid = url.scheme in ("http", "https") and bool(host) and url.port is not None
+        # NOTE: These two would end the application, while other addresses that don't work
+        # are just tried again: incomplete IP addresses, and empty or too long parts of a name.
+        if re.fullmatch(r"[\d.]+", host) is not None:
+            IPv4Address(host)
+        host.encode("idna")
     except ValueError:
         # NOTE: don't let this one out, because its message can include a part of the password
         valid = False
-    if not valid:
-        entry.clear()
-        url = URL()
-    settings.proxy = url
+    # A typo mustn't end up in connections without a proxy,
+    # so nothing changes until it's corrected.
+    if valid:
+        settings.proxy = url
     return valid
 
 
@@ -1780,8 +1792,15 @@ class SettingsPanel:
             textvariable=self._vars["proxy"],
             placeholder="http://username:password@address:port",
         )
-        self._proxy.config(validatecommand=partial(proxy_validate, self._proxy, self._settings))
+        self._proxy.config(validatecommand=self._validate_proxy)
         self._proxy.grid(column=0, row=1)
+        # only shown after a typo
+        self._proxy_problem = ttk.Label(
+            proxy_frame,
+            text="使えない値なので、変えていません。\n「http://アドレス:ポート」の形か、確かめてください。",
+            foreground="red",
+            justify="center",
+        )
 
         # Advanced section
         advanced_frame = ttk.LabelFrame(
@@ -1937,6 +1956,14 @@ class SettingsPanel:
         setattr(self._settings, name, bool(variable.get()))
         if name == "taskbar_progress":
             self._manager.taskbar.refresh()
+
+    def _validate_proxy(self) -> bool:
+        valid = proxy_validate(self._proxy, self._settings)
+        if valid:
+            self._proxy_problem.grid_remove()
+        else:
+            self._proxy_problem.grid(column=0, row=2)
+        return valid
 
     def update_dark_mode(self) -> None:
         self._settings.dark_mode = bool(self._vars["dark_mode"].get())
