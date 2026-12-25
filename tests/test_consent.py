@@ -13,6 +13,7 @@ import pytest
 
 import gui
 import consent
+import shortcut
 import settings as settings_module
 from settings import Settings
 
@@ -67,6 +68,14 @@ def confirm(root, settings, action) -> bool:
     return result
 
 
+@pytest.fixture(autouse=True)
+def icons(monkeypatch) -> list[str]:
+    """Nothing is put on the real desktop."""
+    created: list[str] = []
+    monkeypatch.setattr(shortcut, "create", lambda: created.append("icon"))
+    return created
+
+
 def accept(window) -> None:
     window.checkbox.invoke()
     window.start_button.invoke()
@@ -113,6 +122,38 @@ def test_quitting_saves_nothing(path, root, close):
     assert not confirm(root, settings, action)
     assert not settings.risk_accepted
     assert not path.exists()
+
+
+def test_icon_for_the_desktop(path, root, monkeypatch, icons, caplog):
+    def refuse(window):
+        assert window.icon_checkbox.winfo_ismapped() and window.icon_checkbox.instate(["selected"])
+        window.quit_button.invoke()
+
+    def without(window):
+        window.icon_checkbox.invoke()
+        accept(window)
+
+    # there's nothing to click on in the source version
+    assert not shortcut.AVAILABLE
+    assert confirm(root, load_settings(), lambda window: (
+        accept(window) if not window.icon_checkbox.winfo_ismapped() else pytest.fail("shown")
+    ))
+    path.unlink()
+    monkeypatch.setattr(shortcut, "AVAILABLE", True)
+    assert not confirm(root, load_settings(), refuse)
+    assert confirm(root, load_settings(), without)
+    assert not icons
+    path.unlink()
+    assert confirm(root, load_settings(), accept)
+    assert icons == ["icon"]
+    # it's not worth stopping for that
+    path.unlink()
+
+    def fail():
+        raise PermissionError
+
+    monkeypatch.setattr(shortcut, "create", fail)
+    assert confirm(root, load_settings(), accept) and "PermissionError" in caplog.text
 
 
 def test_link_opens_the_drops_page(path, root, monkeypatch):

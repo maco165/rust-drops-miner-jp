@@ -156,7 +156,7 @@ AI による確認なので、安全を保証するものではありません�
 | `window.py`、`pages.py` | ホーム、インベントリ、設定 |
 | `look.py`、`shapes.py`、`widgets.py`、`texts.py` | 色と書体、アイコン、画面の部品、Twitch と Kick に共通の文 |
 | `kick_tab.py`、`kick_drops.py`、`kick_browser.py` | Kick の画面、データ、専用のブラウザ |
-| `instance.py` | もう一度開いたときに窓を出す処理 |
+| `shortcut.py`、`instance.py` | デスクトップのアイコン、もう一度開いたときに窓を出す処理 |
 | `unix.py` | mac と Linux で、Windows と同じように守るための処理 |
 
 ## 今の状態

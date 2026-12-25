@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import gc
+import logging
 import tkinter as tk
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
+import shortcut
 from gui import LinkLabel
 from look import get_look
 
@@ -25,6 +27,9 @@ TEXT = """\
 次のページから対象の配信をブラウザで見れば、このツールなしで受け取れます。"""
 LINK = "https://twitch.facepunch.com/"
 CHECKBOX = "停止されるおそれがあることを理解しました"
+ICON_CHECKBOX = "デスクトップにアイコンを作る"
+
+logger = logging.getLogger("TwitchDrops")
 
 
 class ConsentWindow(tk.Toplevel):
@@ -37,6 +42,8 @@ class ConsentWindow(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.accepted: bool = False
         self._understood = tk.BooleanVar(self, False)
+        self._with_icon = tk.BooleanVar(self, shortcut.AVAILABLE)
+        self.wants_icon: bool = False
         # NOTE: this one dies together with the dummy root, so the main window isn't affected
         look = get_look(self)
         if dark != look.dark:
@@ -54,8 +61,13 @@ class ConsentWindow(tk.Toplevel):
             frame, text=CHECKBOX, variable=self._understood, command=self._update_button, style="Plate.TCheckbutton"
         )
         self.checkbox.grid(column=0, row=3, sticky="w", pady=(20, 0))
+        self.icon_checkbox = ttk.Checkbutton(
+            frame, text=ICON_CHECKBOX, variable=self._with_icon, style="Plate.TCheckbutton"
+        )
+        if shortcut.AVAILABLE:
+            self.icon_checkbox.grid(column=0, row=4, sticky="w", pady=(10, 0))
         buttons = look.frame(frame, "Plate")
-        buttons.grid(column=0, row=4, sticky="e", pady=(20, 0))
+        buttons.grid(column=0, row=5, sticky="e", pady=(20, 0))
         self.start_button = look.button(
             buttons, "Plate", "始める", kind="Primary", height=40, command=self._accept, state="disabled"
         )
@@ -77,6 +89,7 @@ class ConsentWindow(tk.Toplevel):
 
     def _accept(self) -> None:
         self.accepted = True
+        self.wants_icon = self._with_icon.get()
         self.destroy()
 
 
@@ -88,7 +101,7 @@ def confirm_risk(root: tk.Tk, settings: Settings) -> bool:
         return True
     window = ConsentWindow(root, dark=settings.dark_mode)
     root.wait_window(window)
-    accepted = window.accepted
+    accepted, wants_icon = window.accepted, window.wants_icon
     # tkinter objects reference each other, so they'd stay around until the garbage collector runs.
     # It has to be now, as Tcl aborts the application if that ends up happening in another thread.
     del window
@@ -96,4 +109,10 @@ def confirm_risk(root: tk.Tk, settings: Settings) -> bool:
     if accepted:
         settings.risk_accepted = True
         settings.save()
+        if wants_icon:
+            try:
+                shortcut.create()
+            except OSError as exc:
+                # it can still be done later on, from the settings
+                logger.warning(f"The icon on the desktop couldn't be created ({type(exc).__name__})")
     return accepted

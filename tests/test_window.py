@@ -1004,6 +1004,30 @@ def test_close_button(run, monkeypatch):
     run(check)
 
 
+@windows_only
+def test_icon_for_the_desktop(run, monkeypatch):
+    import shortcut
+    created: list[int] = []
+    monkeypatch.setattr(shortcut, "create", lambda: created.append(1))
+    monkeypatch.setattr(shortcut, "AVAILABLE", True)
+
+    async def check(manager: gui.GUIManager) -> None:
+        show(manager, SETTINGS)
+        option = manager.settings._icon_option
+        button = next(button for button in find_all(option, "TButton"))
+        button.invoke()
+        assert created == [1] and "作りました" in option.text.text
+
+        def fail() -> None:
+            raise PermissionError
+
+        monkeypatch.setattr(shortcut, "create", fail)
+        button.invoke()
+        assert option.text.text == "作れませんでした (PermissionError)。"
+
+    run(check)
+
+
 def test_reloading_is_for_both(run):
     async def check(manager: gui.GUIManager) -> None:
         loaded: list[str] = []

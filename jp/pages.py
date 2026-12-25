@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from PIL.ImageTk import PhotoImage
 
 import gui
+import shortcut
 from translate import _
 from constants import State
 from version import JP_VERSION, __version__
@@ -408,6 +409,11 @@ class SettingsPage(gui.SettingsPanel):
         self._autostart = option.put(Segments(option, "Plate", ways, self._set_autostart))
         if self._vars["autostart"].get():
             self._autostart.select(2 if gui.HAS_TRAY and self._vars["tray"].get() else 1)
+        if shortcut.AVAILABLE:
+            option = self._icon_option = section.add(
+                "デスクトップのアイコン", "このアプリを開くアイコンを、デスクトップに作ります。"
+            )
+            option.put(look.button(option, "Plate", "作る", command=self._create_icon))
         self._add_option(section, "compact", "起動時に小さく表示", "進み具合だけの、小さな窓で始めます。")
         if gui.HAS_TRAY:
             self._add_option(
@@ -455,6 +461,14 @@ class SettingsPage(gui.SettingsPanel):
         """A switch that's named after the setting it changes"""
         variable = tk.IntVar(section, int(getattr(self._settings, name)))
         section.add_switch(title, text, variable, partial(self.update_option, name, variable))
+
+    def _create_icon(self) -> None:
+        try:
+            shortcut.create()
+        except OSError as exc:
+            self._icon_option.set(f"作れませんでした ({type(exc).__name__})。")
+        else:
+            self._icon_option.set("デスクトップに作りました。フォルダを移したら、もう一度作ってください。")
 
     def update_option(self, name: str, variable: tk.IntVar) -> None:
         super().update_option(name, variable)
