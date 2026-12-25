@@ -96,6 +96,10 @@ def fake_client(**auth) -> SimpleNamespace:
     f"{{'topic': 'user-drop-events.{USER_ID}'}}",
     f"Drop claim ID: {USER_ID}#0a1b2c3d-1111-2222-3333-444455556666#0a1b2c3d-1111",
     f"http://someone:{COOKIE}@proxy.example.com:8080",
+    # the one of Kick starts with a number
+    f"Authorization: Bearer 123456|{TOKEN}",
+    f"Bearer 123456%7C{TOKEN}",
+    f"session_token=123456|{TOKEN}; Path=/",
 ])
 def test_login_information_is_found_by_its_form(folder, text):
     logger.info(text)
@@ -120,6 +124,13 @@ def test_current_values_are_removed_everywhere(folder):
     content = recorded(folder)
     assert content.count(" / ".join([logs.MASK] * len(SECRETS))) == 4
     assert not [secret for secret in SECRETS if secret in content]
+
+
+def test_other_logins_are_removed_too(folder, monkeypatch):
+    monkeypatch.setattr(logs, "_others", set())
+    logs.hide("123456|made/up")
+    logger.info("it's 123456|made/up, or 123456%7Cmade%2Fup in an address")
+    assert f"it's {logs.MASK}, or {logs.MASK} in an address" in recorded(folder)
 
 
 def test_ordinary_messages_are_not_changed():

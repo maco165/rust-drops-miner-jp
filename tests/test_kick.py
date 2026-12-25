@@ -888,6 +888,15 @@ def test_logging_out(tmp_path, monkeypatch):
     app.close()
 
 
+def test_login_is_never_in_the_log(tmp_path, monkeypatch):
+    hidden: list[str] = []
+    monkeypatch.setattr(kick_tab.logs, "hide", hidden.append)
+    app = App(tmp_path, monkeypatch)
+    app.pass_time(5)
+    assert hidden == [app.tab._token]
+    app.close()
+
+
 def test_login_belongs_to_the_user(tmp_path, monkeypatch):
     """There's nothing to press for as long as they have the browser."""
     app = App(tmp_path, monkeypatch, ready=False)

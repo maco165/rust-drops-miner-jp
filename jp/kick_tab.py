@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, TYPE_CHECKING
 from urllib.error import HTTPError
 
+import logs
 import kick_drops
 from look import get_look
 from utils import webopen
@@ -461,6 +462,7 @@ class KickTab:
             self._say("Kick のログインが見つかりません。「ログイン」を押して、ログインしてください。")
         else:
             self._token = result
+            logs.hide(result)
             self.check_progress()
         self._refresh()
 

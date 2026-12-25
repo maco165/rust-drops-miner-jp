@@ -10,6 +10,7 @@ import logging
 import threading
 import tkinter as tk
 from pathlib import Path
+from urllib.parse import quote
 from contextlib import suppress
 from datetime import date, timedelta
 from typing import Any, TYPE_CHECKING
@@ -41,9 +42,9 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
     # playback token within an URL - it's an entire JSON, including the user ID and IP
     r"""([?&](?:token|sig|dna)=)[^&\s"'()]+""",
     r"""(/v1/(?:playlist|segment)/)[^\s"'.]+""",
-    r"""(\b(?:OAuth|Bearer)(?:\s|%20|\+)+)[\w.~+/=-]{16,}""",
+    r"""(\b(?:OAuth|Bearer)(?:\s|%20|\+)+)[\w.~+/=|%-]{16,}""",
     r"""(\bAuthorization["'\\]*\s*[:=,]\s*["'\\]*(?:\w+\s+)?)[^\s"'\\,;]+""",
-    rf"""((?:access|refresh|auth|api|csrf)[-_]?token{_SEP}){_VALUE}""",
+    rf"""((?:access|refresh|auth|api|csrf|session)[-_]?token{_SEP}){_VALUE}""",
     r"""((?<![\w-])token(?:=|["'\\]+\s*:\s*["'\\]*))[^\s"'\\&,;%(){}<>\[\]]+""",
     rf"""((?:device|session)[-_ ]?id{_SEP}){_VALUE}""",
     rf"""((?:device[-_]code|unique_id(?:_durable)?|persistent){_SEP}){_VALUE}""",
@@ -61,6 +62,8 @@ _PATTERNS: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in (
 )]
 
 _client: Twitch | None = None
+# login information that isn't a part of the client
+_others: set[str] = set()
 # NOTE: these are never forgotten, because an error can be recorded after the client clears them
 _known: set[str] = set()
 _known_pattern: re.Pattern[str] | None = None
@@ -68,9 +71,14 @@ _known_pattern: re.Pattern[str] | None = None
 _shown_levels: dict[str, int] = {}
 
 
+def hide(value: str) -> None:
+    """Keeps this out of the log as well, both as it is and as a part of a cookie or an URL."""
+    _others.update((value, quote(value, safe='')))
+
+
 def _current_values() -> set[str]:
     if _client is None:
-        return set()
+        return set(_others)
     auth = _client._auth_state
     values = {
         str(getattr(auth, name))
@@ -83,7 +91,7 @@ def _current_values() -> set[str]:
         for cookie in list(getattr(_client._session.cookie_jar, "_cookies", {}).values()):
             # skip short ones, like "JP" or "true" - these aren't secret and appear everywhere
             values.update(m.value for m in list(cookie.values()) if len(m.value) >= 8)
-    return values
+    return values | _others
 
 
 def _value_pattern(value: str) -> str:
