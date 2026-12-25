@@ -13,6 +13,7 @@ from typing import Any, Union, Tuple, TYPE_CHECKING
 from PIL.ImageTk import PhotoImage
 
 import shapes
+from translate import _
 from look import ICON_SIZE, KINDS, SURFACES, Paint, Tip, get_look
 
 if TYPE_CHECKING:
@@ -334,7 +335,6 @@ class RowList(Painted):
         self._pad = pad
         self._indent = ICON_SIZE + GAP if indent else 0
         self._fits = height is None
-        self._limit: int | None = None
         self._tops: list[int] = [0]
         self._top = 0
         self._spots: list[_Spot] = []
@@ -397,16 +397,8 @@ class RowList(Painted):
         self._tops = tops = [0]
         for row in self.rows:
             tops.append(tops[-1] + (self.LINE + 4 + 36 if self._is_wrapped(row, width) else row.height))
-        height = tops[-1] if self._limit is None else min(tops[-1], self._limit)
-        if self._fits and int(self.cget("height")) != height:
-            self.configure(height=height)
-
-    def set_limit(self, height: int) -> None:
-        """From there on, it has to be scrolled."""
-        height = max(self.LINE * 4, height)
-        if height != self._limit:
-            self._limit = height
-            self.plan()
+        if self._fits and int(self.cget("height")) != tops[-1]:
+            self.configure(height=tops[-1])
 
     def _scroll_to(self, command: str, number: str, unit: str = '') -> None:
         if command == "moveto":
@@ -515,7 +507,7 @@ class RowList(Painted):
         if actions and self.has_focus():
             chosen = actions[min(self._chosen, len(actions) - 1)][1]
         for spot in self._spots:
-            normal, hover, pressed, _ = KINDS[spot.action.kind]
+            normal, hover, pressed, _text = KINDS[spot.action.kind]
             paint: Paint = normal
             if spot.action == self._hovered:
                 paint = pressed if spot.action == self._pressed else hover
@@ -650,3 +642,136 @@ class PlatformSwitch(Painted):
         names = list(self.states)
         index = names.index(self.selected) if self.selected in names else 0
         self._choose(names[max(0, min(index + step, len(names) - 1))])
+
+
+class Lamp:
+    """A short text in the footer, with a light that stands out when something isn't right"""
+
+    def __init__(self, footer: ttk.Frame, column: int) -> None:
+        self._look = get_look(footer)
+        self.label = self._look.label(footer, "Plate", role="Muted", compound="left")
+        self.label.grid(column=column, row=0, padx=(0, 16))
+
+    def set(self, text: str, good: bool = True) -> None:
+        self.label.config(text=text, image=self._look.icon("dot", "muted" if good else "rust"))
+
+
+class ProgressCard:
+    """The left side of both pages. They only differ in their colour, and in the buttons."""
+
+    def __init__(self, card: ttk.Frame, platform: str) -> None:
+        look = get_look(card)
+        self._platform = platform
+        # what's going on, and something to know about it
+        self._line = RowList(card, platform)
+        self._line.grid(column=0, row=0, sticky="ew")
+        self._message = LongLabel(card, style=f"{platform}.TLabel")
+        self._message.grid(column=0, row=1, sticky="ew", pady=(4, 0))
+        self.title = ShortLabel(card, style=f"{platform}.TLabel", font=look.fonts["title"])
+        self.title.grid(column=0, row=2, sticky="ew", pady=(16, 0))
+        self.time = BigTime(card, platform)
+        self.time.grid(column=0, row=3, sticky="ew")
+        self.bar = Bar(card, platform, platform.lower())
+        self.bar.grid(column=0, row=4, sticky="ew", pady=(12, 8))
+        numbers = look.frame(card, platform)
+        numbers.grid(column=0, row=5, sticky="ew")
+        numbers.columnconfigure(0, weight=1)
+        self.amount = look.label(numbers, platform, font="strong")
+        self.amount.grid(column=0, row=0, sticky="w")
+        self.detail = look.label(numbers, platform, role="Muted")
+        self.detail.grid(column=1, row=0)
+        self.buttons = look.frame(card, platform)
+        self.buttons.grid(column=0, row=6, sticky="w", pady=(20, 0))
+        # these stay at the bottom, and scroll when there isn't enough space
+        self.rewards = RowList(card, platform, margin=card)
+        self.rewards.grid(column=0, row=7, sticky="sew", pady=(24, 0))
+        card.rowconfigure(7, weight=1)
+        self.message = ''
+        self.say('')
+        self.show_buttons()
+
+    def show_state(self, text: str, tail: str = '', *, watching: bool) -> None:
+        """While something is being watched, the text is the name of the channel."""
+        self._line.show([Row(
+            text, tail, "live" if watching else "later", self._platform.lower() if watching else "muted",
+            strong=watching and bool(tail), height=22,
+        )])
+
+    @property
+    def state(self) -> str:
+        return ''.join(row.text + row.tail for row in self._line.rows)
+
+    def say(self, text: str) -> None:
+        self.message = text
+        self._message.set(text)
+        set_shown(self._message, bool(text))
+
+    def show_numbers(self, title: str, time: str, share: float, amount: str, detail: str) -> None:
+        self.title.set(title)
+        self.time.set(time)
+        self.bar.set(share)
+        self.amount.config(text=amount)
+        self.detail.config(text=detail)
+
+    def add_button(self, text: str, **options: Any) -> ttk.Button:
+        button = get_look(self.buttons).button(
+            self.buttons, self._platform, text, kind="Primary", height=44, **options
+        )
+        button.grid(column=len(self.buttons.winfo_children()), row=0, padx=(0, 8))
+        button.grid_remove()
+        return button
+
+    def show_buttons(self, *shown: ttk.Button) -> None:
+        for button in self.buttons.winfo_children():
+            set_shown(button, button in shown)
+        set_shown(self.buttons, bool(shown))
+
+
+class StreamList(RowList):
+    """The right side of both pages: the one that's being watched comes first, and the others have a button."""
+
+    def __init__(self, side: ttk.Frame) -> None:
+        look = get_look(side)
+        columns = 0.76, 1
+        look.label(side, "Plate", "配信", font="heading").grid(column=0, row=0, sticky="w", padx=12)
+        head = look.frame(side, "Plate", padding=(12, 0))
+        head.grid(column=0, row=1, sticky="ew")
+        head.columnconfigure(0, weight=1)
+        for column, key in enumerate(("channel", "viewers")):
+            look.label(
+                head, "Plate", _("gui", "channels", "headings", key), role="Muted"
+            ).grid(column=column, row=0, sticky="w", pady=(4, 6))
+        super().__init__(side, "Plate", columns, pad=12, height=6 * 44, margin=side)
+        self.grid(column=0, row=2, sticky="nsew")
+        # the output is below it, and a larger window leaves more space for that too
+        side.rowconfigure(2, weight=3)
+        side.rowconfigure(3, weight=1)
+
+    @staticmethod
+    def make_row(
+        name: str,
+        viewers: int | None,
+        *,
+        # one of these says what's next to the name
+        platform: str = '',  # it's being watched there
+        switch: abc.Callable[[], Any] | None = None,
+        reason: str = '',  # why it can't be watched
+        color: str = "ink",
+    ) -> Row:
+        count = Cell(f"{viewers:,}" if viewers is not None else '')
+        if platform:
+            return Row(name, icon="live", icon_color=platform, strong=True, raised=True, height=44, cells=(
+                Cell("視聴中", platform, True), count
+            ))
+        elif switch is not None:
+            button = Action(switch, _("gui", "channels", "switch"), key=name)
+            return Row(name, color=color, height=44, cells=(button, count))
+        return Row(name, color="muted", height=44, cells=(Cell(reason, "muted"), count))
+
+
+def make_footer(side: ttk.Frame) -> ttk.Frame:
+    """There's space for two lamps, and for the version on the other side."""
+    footer = get_look(side).frame(side, "Plate", padding=(12, 0))
+    footer.grid(column=0, row=4, sticky="ew", pady=(16, 0))
+    footer.columnconfigure(2, weight=1)
+    return footer

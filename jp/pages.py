@@ -8,17 +8,21 @@ import asyncio
 import tkinter as tk
 from tkinter import ttk
 from functools import partial
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 import gui
 from translate import _
+from texts import CLAIM_URL
 from constants import State
 from version import __version__
 from widgets import GAP, ChoiceBox, LongLabel, Scroll, ShortLabel, on_wheel, set_shown
 
 if TYPE_CHECKING:
+    from PIL.ImageTk import PhotoImage
     from look import Look
     from inventory import DropsCampaign, TimedDrop
+    from kick_drops import CampaignState, RewardState
 
 
 EDGE = 16
@@ -64,8 +68,85 @@ class ScrollPage(tk.Canvas):
 ################
 
 
+class CampaignCard(ttk.Frame):
+    """A campaign with its rewards. It looks the same for Twitch and for Kick."""
+
+    def __init__(
+        self, look: Look, master: ttk.Frame, row: int, name: str, starts_at: datetime, ends_at: datetime,
+        channels: list[str],
+    ) -> None:
+        super().__init__(master, style="Card.Raised.TFrame", padding=16)
+        self._look = look
+        self.grid(column=0, row=row, sticky="ew", pady=(0, 12))
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(1, weight=1)
+        self._picture = ttk.Label(self, style="Raised.TLabel")
+        self._picture.grid(column=0, row=0, rowspan=2, sticky="n", padx=(0, 16))
+        self.head = head = look.frame(self, "Raised")
+        head.grid(column=1, row=0, sticky="ew")
+        head.columnconfigure(2, weight=1)
+        title = ShortLabel(head, style="Raised.TLabel", font=look.fonts["section"])
+        title.set(name)
+        title.grid(column=0, row=0, columnspan=3, sticky="ew")
+        self.status = look.label(head, "Raised", font="strong")
+        self.status.grid(column=0, row=1, padx=(0, GAP))
+        gui.MouseOverLabel(
+            head,
+            text=_("gui", "inventory", "ends").format(time=f"{ends_at.astimezone():%Y-%m-%d %H:%M}"),
+            alt_text=_("gui", "inventory", "starts").format(time=f"{starts_at.astimezone():%Y-%m-%d %H:%M}"),
+            reverse=starts_at > datetime.now(timezone.utc),
+            style="Muted.Raised.TLabel",
+        ).grid(column=1, row=1, padx=(0, GAP))
+        if not channels:
+            channels = [_("gui", "inventory", "all_channels")]
+        elif len(channels) > MAX_NAMES:
+            channels = channels[:MAX_NAMES - 1] + [
+                _("gui", "inventory", "and_more").format(amount=len(channels) - MAX_NAMES + 1)
+            ]
+        allowed = ShortLabel(head, style="Muted.Raised.TLabel")
+        allowed.set(f"{_('gui', 'inventory', 'allowed_channels')}{'、'.join(channels)}")
+        allowed.grid(column=0, row=2, columnspan=3, sticky="ew", pady=(2, 0))
+        self._tiles = look.frame(self, "Raised")
+        self._tiles.grid(column=1, row=1, sticky="nsew", pady=(12, 0))
+        self._tiles.bind("<Configure>", lambda event: self._arrange(event.width))
+
+    def set_status(self, name: str) -> None:
+        role = {"active": "Good", "upcoming": "Rust", "expired": "Muted"}[name]
+        self.status.config(text=_("gui", "inventory", "status", name), style=f"{role}.Raised.TLabel")
+
+    def add_link(self, text: str, link: str, role: str) -> None:
+        gui.LinkLabel(
+            self.head, link=link, text=text, padding=0, style=f"{role}.Raised.TLabel", font=self._look.fonts["link"]
+        ).grid(column=2, row=1, sticky="w")
+
+    def set_picture(self, image: PhotoImage) -> None:
+        self._picture.config(image=image)
+
+    def add_reward(self, *parts: tuple[str, PhotoImage]) -> ttk.Label:
+        """Usually it's only one name and picture. Returns the label for how far it is."""
+        tile = self._look.frame(self._tiles, "Raised")
+        tile.columnconfigure(0, minsize=TILE_WIDTH)
+        for row, (name, image) in enumerate(parts):
+            self._look.label(
+                tile, "Raised", name, image=image, compound="top", wraplength=TILE_WIDTH - 8, justify="center",
+                anchor="n",
+            ).grid(column=0, row=row)
+        label = self._look.label(tile, "Raised", justify="center")
+        label.grid(column=0, row=len(parts))
+        self._arrange(self._tiles.winfo_width())
+        return label
+
+    def _arrange(self, width: int) -> None:
+        """As many in a row as there's space for"""
+        columns = max(1, width // (TILE_WIDTH + GAP))
+        for index, tile in enumerate(self._tiles.winfo_children()):
+            tile.grid(
+                column=index % columns, row=index // columns, sticky="n", padx=(0, GAP),
+                pady=(0 if index < columns else GAP, 0),
+            )
+
+
 class InventoryPage(gui.InventoryOverview):
-    # these are what's behind the names that end with a symbol
     FILTERS = "not_linked", "upcoming", "expired", "finished"
 
     def __init__(self, manager: gui.GUIManager, master: ttk.Frame) -> None:
@@ -73,7 +154,8 @@ class InventoryPage(gui.InventoryOverview):
         self._manager = manager
         self._cache = manager._cache
         self._settings = manager._twitch.settings
-        self._filters = {name: tk.IntVar(master, name in ("not_linked", "upcoming")) for name in self.FILTERS}
+        # what has been claimed already is worth a look too, for as long as the campaign goes on
+        self._filters = {name: tk.IntVar(master, name != "expired") for name in self.FILTERS}
         # there's only one game, so none can be excluded
         self._filters["excluded"] = tk.IntVar(master, 0)
         manager.tabs.add_view_event(self._on_tab_switched)
@@ -89,117 +171,87 @@ class InventoryPage(gui.InventoryOverview):
                 top, text=_("gui", "inventory", "filter", name), variable=self._filters[name], command=self.refresh,
                 style="Plate.TCheckbutton",
             ).grid(column=column, row=0, padx=(0, 20))
-        self._page = ScrollPage(look, master)
-        self._page.grid(column=0, row=1, sticky="nsew")
-        self._main_frame = self._page.inside
-        self._main_frame.columnconfigure(0, weight=1)
+        self._page = page = ScrollPage(look, master)
+        page.grid(column=0, row=1, sticky="nsew")
+        page.inside.columnconfigure(0, weight=1)
         self._empty = look.label(
-            self._main_frame, "Plate", "条件に合うキャンペーンはありません。", role="Muted", padding=(12, 8)
+            page.inside, "Plate", "条件に合うキャンペーンはありません。", role="Muted", padding=(12, 8)
         )
         self._empty.grid(column=0, row=0, sticky="w")
+        self._headings: dict[str, ttk.Label] = {}
+        self._sections: dict[str, ttk.Frame] = {}
+        for index, platform in enumerate(("Twitch", "Kick")):
+            self._headings[platform] = heading = look.label(
+                page.inside, "Plate", platform, font="heading", image=look.icon("square", platform.lower()),
+                compound="left", padding=(8, 0, 0, 8),
+            )
+            heading.grid(column=0, row=1 + 2 * index, sticky="w")
+            self._sections[platform] = section = look.frame(page.inside, "Plate")
+            section.grid(column=0, row=2 + 2 * index, sticky="ew")
+            section.columnconfigure(0, weight=1)
         self._campaigns: dict[DropsCampaign, gui.CampaignDisplay] = {}
         self._drops: dict[str, ttk.Label] = {}
+        self._kick: tuple[CampaignState, ...] = ()
+        self._kick_cards: dict[str, tuple[CampaignCard, list[ttk.Label]]] = {}
+        self._canvas_update()
 
     def _canvas_update(self, event: object = None) -> None:
-        # the page notices changes by itself, so this is left for the message
-        set_shown(self._empty, not any(entry["frame"].winfo_manager() for entry in self._campaigns.values()))
-
-    def _show_status(self, campaign: DropsCampaign, label: ttk.Label) -> None:
-        name = "active" if campaign.active else "upcoming" if campaign.upcoming else "expired"
-        role = {"active": "Good", "upcoming": "Rust", "expired": "Muted"}[name]
-        label.config(text=_("gui", "inventory", "status", name), style=f"{role}.Raised.TLabel")
+        # the page notices changes by itself, so this is left for what's around the campaigns
+        cards = {
+            "Twitch": [entry["frame"] for entry in self._campaigns.values()],
+            "Kick": [card for card, _labels in self._kick_cards.values()],
+        }
+        for platform, frames in cards.items():
+            shown = any(frame.winfo_manager() for frame in frames)
+            set_shown(self._headings[platform], shown)
+            set_shown(self._sections[platform], shown)
+        set_shown(self._empty, not any(heading.winfo_manager() for heading in self._headings.values()))
 
     def refresh(self) -> None:
         for campaign, entry in self._campaigns.items():
-            self._show_status(campaign, entry["status"])
+            self._set_status(campaign, entry["frame"])
             self._update_visibility(campaign)
+        self._update_kick()
         self._canvas_update()
-
-    async def add_campaign(self, campaign: DropsCampaign) -> None:
-        look = self._look
-        card = look.card(self._main_frame, "Raised", padding=16)
-        card.grid(column=0, row=len(self._campaigns) + 1, sticky="ew", pady=(0, 12))
-        card.columnconfigure(1, weight=1)
-        head = look.frame(card, "Raised")
-        head.grid(column=1, row=0, sticky="ew")
-        head.columnconfigure(2, weight=1)
-        name = ShortLabel(head, style="Raised.TLabel", font=look.fonts["section"])
-        name.set(campaign.name)
-        name.grid(column=0, row=0, columnspan=3, sticky="ew")
-        status = look.label(head, "Raised", font="strong")
-        status.grid(column=0, row=1, padx=(0, GAP))
-        self._show_status(campaign, status)
-        # NOTE: this has to be there before anything is awaited, because it's what the next row depends on
-        self._campaigns[campaign] = {"frame": card, "status": status}
-        self._canvas_update()
-        gui.MouseOverLabel(
-            head,
-            text=_("gui", "inventory", "ends").format(time=f"{campaign.ends_at.astimezone():%Y-%m-%d %H:%M}"),
-            alt_text=_("gui", "inventory", "starts").format(time=f"{campaign.starts_at.astimezone():%Y-%m-%d %H:%M}"),
-            reverse=campaign.upcoming,
-            style="Muted.Raised.TLabel",
-        ).grid(column=1, row=1, padx=(0, GAP))
-        if campaign.eligible:
-            linked = look.label(head, "Raised", _("gui", "inventory", "status", "linked"), role="Good")
-        else:
-            linked = gui.LinkLabel(
-                head, link=campaign.link_url, text=_("gui", "inventory", "status", "not_linked"), padding=0,
-                style="Bad.Raised.TLabel", font=look.fonts["link"],
-            )
-        linked.grid(column=2, row=1, sticky="w")
-        channels = [channel.name for channel in campaign.allowed_channels]
-        if not channels:
-            channels.append(_("gui", "inventory", "all_channels"))
-        elif len(channels) > MAX_NAMES:
-            channels[MAX_NAMES - 1:] = [
-                _("gui", "inventory", "and_more").format(amount=len(channels) - MAX_NAMES + 1)
-            ]
-        allowed = ShortLabel(head, style="Muted.Raised.TLabel")
-        allowed.set(f"{_('gui', 'inventory', 'allowed_channels')}{'、'.join(channels)}")
-        allowed.grid(column=0, row=2, columnspan=3, sticky="ew", pady=(2, 0))
-        tiles = look.frame(card, "Raised")
-        tiles.grid(column=1, row=1, sticky="nsew", pady=(12, 0))
-        card.rowconfigure(1, weight=1)
-
-        image = await self._cache.get(campaign.image_url, size=(108, 144))
-        ttk.Label(card, image=image, style="Raised.TLabel").grid(
-            column=0, row=0, rowspan=2, sticky="n", padx=(0, 16)
-        )
-        for drop in campaign.drops:
-            await self._add_drop(tiles, drop)
-        tiles.bind("<Configure>", lambda event: self._arrange(tiles, event.width))
-        self._arrange(tiles, tiles.winfo_width())
-        self._update_visibility(campaign)
-        self._canvas_update()
-
-    async def _add_drop(self, tiles: ttk.Frame, drop: TimedDrop) -> None:
-        tile = self._look.frame(tiles, "Raised")
-        tile.columnconfigure(0, minsize=TILE_WIDTH)
-        images = await asyncio.gather(*(self._cache.get(benefit.image_url, (80, 80)) for benefit in drop.benefits))
-        for row, (benefit, image) in enumerate(zip(drop.benefits, images)):
-            self._look.label(
-                tile, "Raised", benefit.name, image=image, compound="top", wraplength=TILE_WIDTH - 8,
-                justify="center", anchor="n",
-            ).grid(column=0, row=row)
-        self._drops[drop.id] = label = self._look.label(tile, "Raised", justify="center")
-        label.grid(column=0, row=len(drop.benefits))
-        self.update_progress(drop, label)
-
-    @staticmethod
-    def _arrange(tiles: ttk.Frame, width: int) -> None:
-        """As many in a row as there's space for"""
-        columns = max(1, width // (TILE_WIDTH + GAP))
-        for index, tile in enumerate(tiles.winfo_children()):
-            tile.grid(
-                column=index % columns, row=index // columns, sticky="n", padx=(0, GAP),
-                pady=(0 if index < columns else GAP, 0),
-            )
 
     def clear(self) -> None:
         for entry in self._campaigns.values():
             entry["frame"].destroy()
         self._drops.clear()
         self._campaigns.clear()
+        self._canvas_update()
+
+    # Twitch
+
+    @staticmethod
+    def _set_status(campaign: DropsCampaign, card: CampaignCard) -> None:
+        card.set_status("active" if campaign.active else "upcoming" if campaign.upcoming else "expired")
+
+    async def add_campaign(self, campaign: DropsCampaign) -> None:
+        card = CampaignCard(
+            self._look, self._sections["Twitch"], len(self._campaigns), campaign.name, campaign.starts_at,
+            campaign.ends_at, [channel.name for channel in campaign.allowed_channels],
+        )
+        self._set_status(campaign, card)
+        # NOTE: this has to be there before anything is awaited, because it's what the next row depends on
+        self._campaigns[campaign] = {"frame": card, "status": card.status}
+        self._canvas_update()
+        if campaign.eligible:
+            self._look.label(
+                card.head, "Raised", _("gui", "inventory", "status", "linked"), role="Good"
+            ).grid(column=2, row=1, sticky="w")
+        else:
+            card.add_link(_("gui", "inventory", "status", "not_linked"), campaign.link_url, "Bad")
+        card.set_picture(await self._cache.get(campaign.image_url, size=(108, 144)))
+        for drop in campaign.drops:
+            images = await asyncio.gather(
+                *(self._cache.get(benefit.image_url, (80, 80)) for benefit in drop.benefits)
+            )
+            self._drops[drop.id] = label = card.add_reward(
+                *((benefit.name, image) for benefit, image in zip(drop.benefits, images))
+            )
+            self.update_progress(drop, label)
+        self._update_visibility(campaign)
         self._canvas_update()
 
     def update_progress(self, drop: TimedDrop, label: ttk.Label) -> None:
@@ -211,6 +263,62 @@ class InventoryPage(gui.InventoryOverview):
     def update_drop(self, drop: TimedDrop) -> None:
         super().update_drop(drop)
         self._manager.progress.refresh()
+
+    # Kick
+
+    def show_kick(self, states: tuple[CampaignState, ...]) -> None:
+        """This happens once a second, but only a few of these times are different."""
+        if states != self._kick:
+            before, self._kick = [state.campaign for state in self._kick], states
+            if [state.campaign for state in states] != before:
+                self._add_kick()
+            self._update_kick()
+            self._canvas_update()
+
+    def _add_kick(self) -> None:
+        for card, _labels in self._kick_cards.values():
+            card.destroy()
+        self._kick_cards.clear()
+        for row, state in enumerate(self._kick):
+            campaign = state.campaign
+            card = CampaignCard(
+                self._look, self._sections["Kick"], row, campaign.name, campaign.starts_at, campaign.ends_at,
+                sorted(campaign.channels),
+            )
+            # its pictures would come from yet another server
+            card.set_picture(self._look.tile(108, 144, "square", "kick"))
+            card.add_link("受け取りのページを開く", CLAIM_URL, "Link")
+            self._kick_cards[campaign.id] = card, [
+                card.add_reward((reward.name, self._look.tile(80, 80, "gift", "ink"))) for reward in state.rewards
+            ]
+
+    def _update_kick(self) -> None:
+        now = datetime.now(timezone.utc)
+        for state in self._kick:
+            card, labels = self._kick_cards[state.campaign.id]
+            upcoming, expired = state.campaign.starts_at > now, state.campaign.ends_at <= now
+            card.set_status("upcoming" if upcoming else "expired" if expired else "active")
+            set_shown(card, not (
+                upcoming and not self._filters["upcoming"].get()
+                or expired and not self._filters["expired"].get()
+                or state.finished and not self._filters["finished"].get()
+            ))
+            for reward, label in zip(state.rewards, labels):
+                text, role = self._describe(reward)
+                label.config(text=text, style=f"{role}.Raised.TLabel")
+
+    @staticmethod
+    def _describe(reward: RewardState) -> tuple[str, str]:
+        """In the same words as for Twitch, and the role of the label"""
+        if reward.claimed:
+            return _("gui", "inventory", "status", "claimed"), "Good"
+        elif reward.ready:
+            return _("gui", "inventory", "status", "ready_to_claim"), "Rust"
+        elif reward.progress:
+            return _("gui", "inventory", "percent_progress").format(
+                percent=f"{reward.progress:.1%}", minutes=reward.minutes
+            ), "Muted"
+        return _("gui", "inventory", "minutes_progress").format(minutes=reward.minutes), "Muted"
 
 
 ###############
@@ -278,6 +386,9 @@ class SettingsPage(gui.SettingsPanel):
             command=manager._twitch.state_change(State.INVENTORY_FETCH),
         ).grid(column=1, row=1, padx=(GAP, 0))
 
+        if sys.platform == "win32":
+            # what's in there comes from the page for Kick
+            self.kick = self._add_card(right, "Kick")
         card = self._add_card(right, _("gui", "settings", "advanced", "name"))
         look.label(
             card, "Raised", _("gui", "settings", "advanced", "warning"), role="Rust", font="strong"

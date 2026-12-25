@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from collections import abc
 
 
-CLAIM_URL = "https://kick.com/drops/inventory"
 CHANNEL_URL = "https://kick.com/{}"
 RUST_ID = 13
 LIVE_URL = (
@@ -97,23 +96,31 @@ def parse_campaigns(text: str) -> list[Campaign]:
     return sorted(found, key=lambda campaign: (not campaign.channels, campaign.ends_at))
 
 
-def parse_streams(text: str) -> list[str]:
+@dataclass(frozen=True)
+class Stream:
+    name: str
+    viewers: int
+    drops: bool  # at least, its title says so
+
+
+def parse_streams(text: str) -> list[Stream]:
     """
-    Returns the names of the live channels. Kick doesn't tell which ones have the Drops on, but these
-    usually say so in the title, and come first. After that, it goes by which ones are likely to go on in
-    a minimized window, and then by the number of viewers.
+    Returns the live channels. Kick doesn't tell which ones have the Drops on, but these usually say so in
+    the title, and come first. After that, it goes by which ones are likely to go on in a minimized window,
+    and then by the number of viewers.
     """
     data = json.loads(text)["data"]
     items = data["livestreams"] if isinstance(data, dict) else data
     found = [
-        ("drop" not in str(item.get("title")).lower(), not _is_young(item.get("start_time")), name)
+        (Stream(name, int(item.get("viewer_count") or 0), "drop" in str(item.get("title")).lower()),
+         _is_young(item.get("start_time")))
         for item in items
         # these ask something first, so they don't start by themselves
         if not item.get("is_mature")
         # it's going to be a part of an address
         and re.fullmatch(r"[\w-]{1,50}", name := str(item["channel"]["slug"]).lower(), re.ASCII)
     ]
-    return [name for *_, name in sorted(found, key=lambda entry: entry[:2])]
+    return [stream for stream, young in sorted(found, key=lambda entry: (not entry[0].drops, not entry[1]))]
 
 
 def _is_young(start_time: object) -> bool:
@@ -144,7 +151,7 @@ def fetch_campaigns() -> list[Campaign]:
     return parse_campaigns(_fetch(CAMPAIGNS_URL))
 
 
-def fetch_streams() -> list[str]:
+def fetch_streams() -> list[Stream]:
     return parse_streams(_fetch(LIVE_URL))
 
 
@@ -192,6 +199,26 @@ def parse_channel(text: str) -> str | None:
     return match[1].lower() if match is not None else None
 
 
+@dataclass(frozen=True)
+class RewardState:
+    name: str
+    minutes: int
+    progress: float
+    claimed: bool
+    ready: bool  # the user can claim it
+
+
+@dataclass(frozen=True)
+class CampaignState:
+    """What's known about a campaign and its rewards right now"""
+    campaign: Campaign
+    rewards: tuple[RewardState, ...]
+
+    @property
+    def finished(self) -> bool:
+        return all(reward.claimed for reward in self.rewards)
+
+
 class Chooser:
     """
     Keeps to one stream for as long as that makes sense. Kick only counts one at a time anyway.
@@ -220,6 +247,11 @@ class Chooser:
         if self.current is not None:
             self._skipped.add(self.current)
             self.current = None
+
+    def pick(self, name: str) -> None:
+        """Lets the next update choose this one, if it's the first one that's wanted."""
+        self._skipped.discard(name)
+        self.current = None
 
 
 def awake_time() -> float:

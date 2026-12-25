@@ -282,7 +282,9 @@ def test_status_bar(monkeypatch):
             root.update()
             # the window doesn't change its size, and the text is on the right side
             assert (root.winfo_reqwidth(), root.winfo_reqheight()) == size
-            label = status._version
+            label, *others = status._versions
+            # it's on the page for Kick too
+            assert all(other.cget("text") == NEW_TEXT for other in others)
             frame = label.master
             assert label.winfo_x() + label.winfo_width() > frame.winfo_width() - 20
             label.event_generate("<ButtonRelease-1>")
@@ -290,7 +292,7 @@ def test_status_bar(monkeypatch):
             status.set_version("最新の版です")
             label.event_generate("<ButtonRelease-1>")
             assert opened == [TAG_URL]
-            assert status.text == status._line.rows[0].text == "左の表示"
+            assert status.text == status._card.state == "左の表示"
             shown = texts(root)
             assert shown[shown.index("元のツールの版：") + 1] == __version__
         finally:

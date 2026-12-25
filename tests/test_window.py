@@ -203,7 +203,7 @@ def test_colors_can_change_at_any_time(run):
             settle(manager._root)
             colors = look.DARK if dark else look.LIGHT
             assert manager.output._text.cget("background") == colors["plate"]
-            assert manager.progress._bar.cget("background") == manager.look.mix(look.SURFACES["Twitch"], "Twitch")
+            assert manager.progress.card.bar.cget("background") == manager.look.mix(look.SURFACES["Twitch"], "Twitch")
             # the icons are still the same objects, but look different
             icon = manager.look._images["icon", "live", "twitch", "Plate", 20][0]
             pixel = manager._root.tk.call(str(icon), "get", 10, 10)
@@ -376,23 +376,90 @@ def test_switching_between_twitch_and_kick(run):
 
 def test_progress(run):
     async def check(manager: gui.GUIManager) -> None:
-        progress = manager.progress
-        assert progress._title.text == "進めている報酬はありません" and not progress._time.text and not progress._rewards.rows
+        card = manager.progress.card
+        assert card.title.text == "進めている報酬はありません" and not card.time.text and not card.rewards.rows
         campaign = make_campaign()
         manager.display_drop(campaign.drops[1], countdown=False)
         settle(manager._root)
-        assert progress._title.text == "Box" and progress._time.text == "0:56:00"
-        assert progress._bar.share == pytest.approx(64 / 120) and progress._minutes.cget("text") == "64 / 120 分"
-        assert progress._campaign.text == "Campaign" and progress._claimed.cget("text") == "1 / 3 ・ 残り 2:56:00"
-        assert [(row.text, row.icon, row.cells[0].text) for row in progress._rewards.rows] == [
-            ("Hat", "done", "受け取り済み"), ("Box", "now", "53.3%"), ("Door", "later", "26.7%")
+        assert card.title.text == "Box" and card.time.text == "0:56:00" and not card.message
+        assert card.bar.share == pytest.approx(64 / 120) and card.detail.cget("text") == "64 / 120 分"
+        assert [(row.text, row.icon, row.cells[0].text) for row in card.rewards.rows] == [
+            ("Campaign", '', "1 / 3 ・ 残り 2:56:00"), ("Hat", "done", "受け取り済み"), ("Box", "now", "53.3%"),
+            ("Door", "later", "26.7%"),
         ]
         # another reward of the same campaign has changed
         campaign.drops[2].can_claim = True
         manager.inv.update_drop(campaign.drops[2])
-        assert progress._rewards.rows[2].icon == "gift"
+        assert card.rewards.rows[3].icon == "gift"
         manager.clear_drop()
-        assert not progress._rewards.rows and not progress._time.text
+        assert not card.rewards.rows and not card.time.text
+
+    run(check)
+
+
+def test_everything_is_watched(run):
+    """The inventory knows that, even though nothing is being watched."""
+    async def check(manager: gui.GUIManager) -> None:
+        client, card = manager._twitch, manager.progress.card
+        manager.status.update(_("gui", "status", "idle"))
+        client.inventory = []
+        manager.clear_drop()
+        assert card.title.text == "進めている報酬はありません" and "Twitch の Rust の Drops はありません" in card.message
+        # what can't be earned doesn't matter
+        others = [make_campaign("later", active=False, upcoming=True), make_campaign("not linked", eligible=False)]
+        client.inventory = others
+        manager.clear_drop()
+        assert card.title.text == "進めている報酬はありません" and not card.message and not card.rewards.rows
+        campaign = make_campaign("Rustmas", finished=True)
+        for drop in campaign.drops:
+            drop.is_claimed = True
+        client.inventory = [campaign, *others]
+        manager.clear_drop()
+        assert card.title.text == "全部見終わりました" and "全部受け取りました" in card.message and card.bar.share == 1
+        assert (card.time.text, card.amount.cget("text"), card.detail.cget("text")) == ("0:00", "100%", "240 / 240 分")
+        assert [(row.text, row.cells[0].text) for row in card.rewards.rows] == [
+            ("Rustmas", "あと 2 日"), ("Hat", "受け取り済み"), ("Box", "受け取り済み"), ("Door", "受け取り済み")
+        ]
+        assert manager.tabs.switch.states["Twitch"] == ("100%", False)
+        manager.compact.show()
+        settle(manager._root)
+        assert manager.compact._rewards.cget("text") == "全部見終わりました"
+        manager.compact.hide()
+        # there's something new
+        manager.display_drop(make_campaign().drops[1], countdown=False)
+        assert card.title.text == "Box" and not card.message and card.bar.share < 1
+
+    run(check)
+
+
+@windows_only
+def test_both_pages_are_arranged_in_the_same_way(run):
+    async def check(manager: gui.GUIManager) -> None:
+        from kick_drops import Stream
+        root, kick = manager._root, manager.kick
+        manager._twitch.can_watch = lambda channel: True
+        for number in range(6):
+            manager.channels.display(make_channel(number), add=True)
+        manager.channels.set_watching(make_channel(0))
+        manager.display_drop(make_campaign().drops[1], countdown=False)
+        kick._list.show([kick._list.make_row(f"channel_{number}", 5, platform="kick" if not number else '', switch=print) for number in range(6)])
+        assert Stream("a", 1, True).drops
+
+        def find_places(card: widgets.ProgressCard, streams: widgets.StreamList) -> list[tuple[int, ...]]:
+            settle(root)
+            parts = (card._line, card.title, card.time, card.bar, card.amount, streams, manager.output._text)
+            return [
+                (part.winfo_rootx(), part.winfo_rooty(), part.winfo_width(), part.winfo_height())
+                for part in parts if part is not card.amount
+            ] + [spot.area for spot in streams._spots]
+
+        places = []
+        for number, card, streams in (
+            (TWITCH, manager.progress.card, manager.channels.list), (KICK, kick._card, kick._list)
+        ):
+            show(manager, number)
+            places.append(find_places(card, streams))
+        assert places[0] == places[1] and len(places[0]) == 6 + 5
 
     run(check)
 
@@ -403,10 +470,11 @@ def test_status(run, language, text):
         _.set_language(language)
         assert _("status", "watching").format(channel="someone") == text
         manager.status.update(text)
-        row, = manager.status._line.rows
+        line = manager.progress.card._line
+        row, = line.rows
         assert row.icon == "live" and row.text + row.tail == text == manager.status.text
         manager.status.update(_("gui", "status", "idle"))
-        row, = manager.status._line.rows
+        row, = line.rows
         assert row.icon == "later" and row.text == _("gui", "status", "idle")
 
     run(check)
@@ -414,7 +482,7 @@ def test_status(run, language, text):
 
 def test_connections(run):
     async def check(manager: gui.GUIManager) -> None:
-        sockets, label = manager.websockets, manager.websockets._lamp._label
+        sockets, label = manager.websockets, manager.websockets._lamp.label
         good, bad = (str(manager.look.icon("dot", color)) for color in ("muted", "rust"))
         assert str(label.cget("image")[0]) == bad
         sockets.update(0, status="接続済み", topics=42)
@@ -445,7 +513,7 @@ def test_channels(run):
         rows = channels.list.rows
         assert len(rows) == 150 and rows[0].text == "channel_7" and rows[0].cells[0].text == "視聴中"
         assert [(row.cells[0].text, row.cells[1].text) for row in rows[1:7]] == [
-            ("切り替え", "2,000"), ("切り替え", "1,999"), ('', "オフライン"), ('', "オフライン中"),
+            ("切り替え", "2,000"), ("切り替え", "1,999"), ("オフライン", ''), ("オフライン中", ''),
             ("Drops なし", "1,996"), ("Chess", "1,995"),
         ]
         assert channels.get_selection() is None
@@ -471,7 +539,7 @@ def test_channels(run):
 def test_login_button_is_only_there_when_needed(run):
     async def check(manager: gui.GUIManager) -> None:
         login = manager.login
-        button, label = login._button, login._lamp._label
+        button, label = login._button, login._lamp.label
         login.update(_("gui", "login", "logging_in"), None)
         assert not button.winfo_manager() and label.cget("text") == "Twitch ログイン中..."
         waiting = asyncio.create_task(login.wait_for_login_press())
@@ -488,27 +556,20 @@ def test_login_button_is_only_there_when_needed(run):
     run(check)
 
 
-@windows_only
-def test_output_on_both_pages(run):
+def test_output_is_on_every_home(run):
     async def check(manager: gui.GUIManager) -> None:
-        output, text = manager.output, manager.output._text
+        text = manager.output._text
         for number in range(9):
             manager.print(f"line {number}")
         logging.getLogger("TwitchDrops").error("one\ntwo")
-        settle(manager._root)
-        assert text.winfo_ismapped() and text.get("1.0", "end").count('\t') == 11
+        for page in (TWITCH, INVENTORY, KICK, SETTINGS, TWITCH, KICK):
+            if page < len(manager.tabs._pages):
+                show(manager, page)
+                assert bool(text.winfo_ismapped()) == (page in (TWITCH, KICK))
+        show(manager, TWITCH)
+        assert text.get("1.0", "end").count('\t') == 11
         # the last line can be seen, and isn't an empty one
         assert text.dlineinfo("end-2c") is not None and text.get("end-2c linestart", "end-2c").endswith("\ttwo")
-        show(manager, KICK)
-        assert not text.winfo_ismapped() and output._last.text == "ERROR: one two"
-        output.open()
-        settle(manager._root)
-        assert text.winfo_ismapped() and text.winfo_height() > 300 and not output._last.winfo_ismapped()
-        # leaving the page closes it
-        show(manager, TWITCH)
-        assert text.winfo_ismapped() and text.winfo_height() < 200
-        show(manager, KICK)
-        assert not text.winfo_ismapped() and output._last.winfo_ismapped()
 
     run(check)
 
@@ -529,11 +590,11 @@ def test_inventory(run):
         def shown() -> list[str]:
             return [campaign.name for campaign in campaigns if page._campaigns[campaign]["frame"].winfo_ismapped()]
 
-        assert shown() == ["now", "later"] and not page._empty.winfo_ismapped()
+        assert shown() == ["now", "later", "done"] and not page._empty.winfo_ismapped()
         boxes = {str(box.cget("text")): box for box in find_all(manager.tabs._pages[INVENTORY][0], "TCheckbutton")}
         assert list(boxes) == ["リンクなし", "予定", "期限切れ", "終了"]
         for name, expected in (
-            ("リンクなし", ["now"]), ("期限切れ", ["now", "over"]), ("終了", ["now", "over", "done"]),
+            ("リンクなし", ["now", "done"]), ("終了", ["now"]), ("期限切れ", ["now", "over"]), ("リンクなし", ["now", "later", "over"]),
         ):
             # right away, without pressing anything else
             boxes[name].invoke()
@@ -558,6 +619,62 @@ def test_inventory(run):
             page._empty.event_generate("<MouseWheel>", delta=delta)
             settle(manager._root)
             assert page._empty.winfo_rooty() == top
+
+    run(check)
+
+
+@windows_only
+def test_inventory_of_kick(run, monkeypatch):
+    from kick_drops import Campaign, CampaignState, Reward, RewardState
+    opened: list[str] = []
+    monkeypatch.setattr(gui, "webopen", opened.append)
+
+    async def check(manager: gui.GUIManager) -> None:
+        page, now = manager.inv, datetime.now(timezone.utc)
+
+        def make(name: str, *rewards: RewardState, start: int = -1, end: int = 3) -> CampaignState:
+            return CampaignState(Campaign(
+                name, name, now + timedelta(days=start), now + timedelta(days=end),
+                tuple(Reward(reward.name, reward.minutes * 60) for reward in rewards), frozenset(),
+            ), rewards)
+
+        states = (
+            make("now", RewardState("Hat", 60, 1, True, False), RewardState("Box", 120, 1, False, True),
+                 RewardState("Door", 240, 0.55, False, False), RewardState("Bed", 300, 0, False, False)),
+            make("later", RewardState("Hat", 60, 0, False, False), start=1),
+            make("done", RewardState("Hat", 60, 1, True, False)),
+        )
+        manager.inv.show_kick(states)
+        show(manager, INVENTORY)
+
+        def shown() -> list[str]:
+            return [name for name, (card, _labels) in page._kick_cards.items() if card.winfo_ismapped()]
+
+        assert shown() == ["now", "later", "done"] and page._headings["Kick"].winfo_ismapped()
+        # there's nothing from Twitch
+        assert not page._headings["Twitch"].winfo_ismapped() and not page._empty.winfo_ismapped()
+        card, labels = page._kick_cards["now"]
+        assert [label.cget("text") for label in labels] == [
+            "受け取り済み ✔", "受け取り準備完了 ⏳", "240 分のうち 55.0%", "300 分"
+        ]
+        find_all(card, "TLabel")[-1].update()
+        next(label for label in find_all(card, "TLabel") if label.cget("text") == "受け取りのページを開く").event_generate(
+            "<ButtonRelease-1>"
+        )
+        assert opened == ["https://kick.com/drops/inventory"]
+        # only the texts change, and not everything that's on the screen
+        states[0].rewards[2]
+        newer = make("now", *states[0].rewards[:2], RewardState("Door", 240, 0.56, False, False), states[0].rewards[3])
+        page.show_kick((CampaignState(states[0].campaign, newer.rewards), *states[1:]))
+        assert page._kick_cards["now"][0] is card and labels[2].cget("text") == "240 分のうち 56.0%"
+        for name, expected in (("finished", ["now", "later"]), ("upcoming", ["now"])):
+            page._filters[name].set(0)
+            page.refresh()
+            settle(manager._root)
+            assert shown() == expected
+        page.show_kick(())
+        settle(manager._root)
+        assert page._empty.winfo_ismapped() and not page._headings["Kick"].winfo_ismapped()
 
     run(check)
 

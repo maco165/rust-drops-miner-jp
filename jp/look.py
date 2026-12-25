@@ -140,6 +140,18 @@ class Look:
             None if clear else self.mix(SURFACES[surface], surface), self.colors["focus"] if ring else None,
         ))
 
+    def tile(self, width: int, height: int, icon: str, paint: Paint) -> PhotoImage:
+        """Takes the place of a picture."""
+
+        def draw() -> Image:
+            image = shapes.draw_round(width, height, 12, self.mix(("ink", 0.08), "Raised"), self.colors["raised"])
+            size = width // 2 - 8
+            sign = shapes.draw_icon(icon, size, self.mix(paint, "Raised"))
+            image.paste(sign, ((width - size) // 2, (height - size) // 2), sign)
+            return image
+
+        return self._image(("tile", width, height, icon, paint), draw)
+
     def logo(self, size: int) -> PhotoImage:
         return self._image(("logo", size), lambda: shapes.draw_logo(
             size, "active", self.colors["rust"], self.colors["on_rust"], self.colors["raised"]

@@ -11,20 +11,21 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from typing import Any, TYPE_CHECKING
 
 import gui
 import logs
-from look import LIGHT, Look
+from look import LIGHT, Look, get_look
 from shapes import draw_logo
 from translate import _
 from compact import CompactView
 from taskbar import TaskbarProgress
 from pages import About, InventoryPage, SettingsPage
+from texts import ALL_CLAIMED, CLAIMED, FINISHED, NOTHING, NO_CAMPAIGNS, time_left
 from constants import WS_TOPICS_LIMIT, State
-from widgets import Action, Bar, BigTime, Cell, PlatformSwitch, Row, RowList, Scroll, ShortLabel
+from widgets import Cell, Lamp, PlatformSwitch, ProgressCard, Row, Scroll, StreamList, make_footer
 if sys.platform == "win32":
     import winreg
     from kick_tab import KickTab
@@ -32,13 +33,12 @@ if sys.platform == "win32":
 if TYPE_CHECKING:
     from collections import abc
     from channel import Channel
-    from inventory import TimedDrop
+    from inventory import DropsCampaign, TimedDrop
 
 
 SIZE = 1000, 628
 MIN_SIZE = 940, 580
 EDGE = 16
-NOTHING = "進めている報酬はありません"
 
 
 def build(manager: gui.GUIManager) -> None:
@@ -57,14 +57,13 @@ def build(manager: gui.GUIManager) -> None:
     home = look.frame(pages.body, "Plate")
     pages.add_tab(home, name="Twitch", platform=True)
     card, side = make_home(home, look, "Twitch")
-    manager.output = output = Output(manager, pages.body, side)
-    footer = look.frame(side, "Plate", padding=(12, 0))
-    footer.grid(column=0, row=4, sticky="ew", pady=(16, 0))
-    footer.columnconfigure(2, weight=1)
-    manager.status = Status(manager, card, footer)
-    manager.login = Login(manager, spare, card, footer)
-    manager.websockets = Connections(manager, footer)
-    manager.progress = Progress(manager, spare, card)
+    footer = make_footer(side)
+    manager.output = output = Output(manager, pages.body, home, side)
+    progress_card = ProgressCard(card, "Twitch")
+    manager.status = Status(progress_card, footer)
+    manager.login = Login(manager, spare, progress_card, footer)
+    manager.websockets = Connections(footer)
+    manager.progress = Progress(manager, spare, progress_card)
     manager.channels = Channels(manager, side)
     manager.compact = CompactView(manager, frame, pages.buttons)
 
@@ -81,8 +80,13 @@ def build(manager: gui.GUIManager) -> None:
         kick = look.frame(pages.body, "Plate")
         pages.add_tab(kick, name="Kick", platform=True)
         card, side = make_home(kick, look, "Kick")
-        manager.kick = KickTab(card, side, Path(gui.WORKING_DIR, "kick"), partial(pages.switch.set, "Kick"))
-        output.add_place(kick, side)
+        footer = make_footer(side)
+        output.add_side(kick, side)
+        manager.status.add_version(footer)
+        manager.kick = KickTab(
+            card, side, footer, manager.settings.kick, Path(gui.WORKING_DIR, "kick"),
+            partial(pages.switch.set, "Kick"), manager.inv.show_kick,
+        )
     pages.show(home)
     root.minsize(*MIN_SIZE)
     root.geometry("{}x{}".format(*SIZE))
@@ -149,6 +153,10 @@ class Pages:
     def current_tab(self) -> int:
         return self._current
 
+    @property
+    def current(self) -> ttk.Frame:
+        return self._pages[self._current][0]
+
     def show(self, page: ttk.Frame) -> None:
         self._current = next(index for index, entry in enumerate(self._pages) if entry[0] is page)
         # what's typed in there is only used once the field isn't active anymore
@@ -201,76 +209,66 @@ class Tray(gui.TrayIcon):
             self._button.grid(column=1, row=0, padx=(16, 0))
 
 
-########################
-# THE CARD FOR TWITCH  #
-########################
+##############
+# FOR TWITCH #
+##############
 
 
 class Status:
     """What's going on right now, and the version of this build"""
 
-    def __init__(self, manager: gui.GUIManager, card: ttk.Frame, footer: ttk.Frame) -> None:
+    def __init__(self, card: ProgressCard, footer: ttk.Frame) -> None:
         self.text = ''
-        self._line = RowList(card, "Twitch")
-        self._line.grid(column=0, row=0, sticky="ew")
-        self._version = manager.look.label(footer, "Plate", role="Muted")
-        self._version.grid(column=2, row=0, sticky="e")
+        self._card = card
+        self._versions: list[ttk.Label] = []
+        self.add_version(footer)
         self.clear()
+
+    def add_version(self, footer: ttk.Frame) -> None:
+        label = get_look(footer).label(footer, "Plate", role="Muted")
+        label.grid(column=2, row=0, sticky="e")
+        self._versions.append(label)
 
     def update(self, text: str) -> None:
         self.text = text = ' '.join(text.split())
         before, after = _("status", "watching").split("{channel}")
         watching = text.startswith(before) and text.endswith(after)
         if watching and not before:
-            row = Row(text.removesuffix(after), after, "live", "twitch", strong=True, height=22)
+            self._card.show_state(text.removesuffix(after), after, watching=True)
         else:
-            row = Row(text, '', "live" if watching else "later", "twitch" if watching else "muted", height=22)
-        self._line.show([row])
+            self._card.show_state(text, watching=watching)
 
     def clear(self) -> None:
         self.update('')
 
     def set_version(self, text: str, link: str | None = None) -> None:
-        self._version.unbind("<ButtonRelease-1>")
-        if link is None:
-            self._version.config(text=text, style="Muted.Plate.TLabel", cursor='')
-        else:
-            self._version.config(text=text, style="Link.Plate.TLabel", cursor="hand2")
-            self._version.bind("<ButtonRelease-1>", lambda event: gui.webopen(link))
-
-
-class Lamp:
-    """A line in the footer, that stands out when something isn't right"""
-
-    def __init__(self, look: Look, footer: ttk.Frame, column: int) -> None:
-        self._look = look
-        self._label = look.label(footer, "Plate", role="Muted", compound="left")
-        self._label.grid(column=column, row=0, padx=(0, 16))
-
-    def set(self, text: str, good: bool) -> None:
-        self._label.config(text=text, image=self._look.icon("dot", "muted" if good else "rust"))
+        for label in self._versions:
+            label.unbind("<ButtonRelease-1>")
+            if link is None:
+                label.config(text=text, style="Muted.Plate.TLabel", cursor='')
+            else:
+                label.config(text=text, style="Link.Plate.TLabel", cursor="hand2")
+                label.bind("<ButtonRelease-1>", lambda event: gui.webopen(link))
 
 
 class Login(gui.LoginForm):
     def __init__(
-        self, manager: gui.GUIManager, spare: ttk.Frame, card: ttk.Frame, footer: ttk.Frame
+        self, manager: gui.GUIManager, spare: ttk.Frame, card: ProgressCard, footer: ttk.Frame
     ) -> None:
-        self._lamp = Lamp(manager.look, footer, 0)
+        self._card = card
+        self._lamp = Lamp(footer, 0)
         super().__init__(manager, ttk.Frame(spare))
-        self._button = manager.look.button(
-            card, "Twitch", _("gui", "login", "button"), kind="Primary", height=44, command=self._confirm.set,
-            state="disabled",
+        self._button = card.add_button(
+            _("gui", "login", "button"), command=self._confirm.set, state="disabled"
         )
-        self._button.grid(column=0, row=5, sticky="w", pady=(20, 0))
-        self._button.grid_remove()
 
     async def wait_for_login_press(self) -> None:
         # it's only there when there's something to press
-        self._button.grid()
+        self._card.show_buttons(self._button)
         try:
             await super().wait_for_login_press()
         finally:
-            self._button.grid_remove()
+            self._card.show_buttons()
 
     def update(self, status: str, user_id: int | None) -> None:
         super().update(status, user_id)
@@ -280,8 +278,8 @@ class Login(gui.LoginForm):
 class Connections:
     """There can be several of them, but one is usually enough."""
 
-    def __init__(self, manager: gui.GUIManager, footer: ttk.Frame) -> None:
-        self._lamp = Lamp(manager.look, footer, 1)
+    def __init__(self, footer: ttk.Frame) -> None:
+        self._lamp = Lamp(footer, 1)
         self._items: dict[int, tuple[str, int]] = {}
         self._update()
 
@@ -309,47 +307,19 @@ class Connections:
 
 
 class Progress(gui.CampaignProgress):
-    def __init__(self, manager: gui.GUIManager, spare: ttk.Frame, card: ttk.Frame) -> None:
-        look = manager.look
+    def __init__(self, manager: gui.GUIManager, spare: ttk.Frame, card: ProgressCard) -> None:
+        self.card = card
         # this one is for the small view
-        self.short_time = tk.StringVar(card)
-        self._title = ShortLabel(card, style="Twitch.TLabel", font=look.fonts["title"])
-        self._title.grid(column=0, row=1, sticky="ew", pady=(16, 0))
-        self._time = BigTime(card, "Twitch")
-        self._time.grid(column=0, row=2, sticky="ew")
-        self._bar = Bar(card, "Twitch", "twitch")
-        self._bar.grid(column=0, row=3, sticky="ew", pady=(12, 8))
-        numbers = look.frame(card, "Twitch")
-        numbers.grid(column=0, row=4, sticky="ew")
-        numbers.columnconfigure(0, weight=1)
-        self._percentage = look.label(numbers, "Twitch", font="strong")
-        self._percentage.grid(column=0, row=0, sticky="w")
-        self._minutes = look.label(numbers, "Twitch", role="Muted")
-        self._minutes.grid(column=1, row=0)
-        # the rewards stay at the bottom, and scroll when there isn't enough space
-        rewards = look.frame(card, "Twitch")
-        rewards.grid(column=0, row=6, sticky="sew", pady=(24, 0))
-        card.rowconfigure(6, weight=1)
-        rewards.rowconfigure(1, weight=1)
-        rewards.columnconfigure(0, weight=1)
-        self._campaign = ShortLabel(rewards, style="Twitch.TLabel", font=look.fonts["strong"])
-        self._campaign.grid(column=0, row=0, sticky="ew", pady=(0, 6))
-        self._claimed = look.label(rewards, "Twitch", role="Muted")
-        self._claimed.grid(column=1, row=0, pady=(0, 6))
-        self._rewards = RowList(rewards, "Twitch", margin=card)
-        self._rewards.grid(column=0, row=1, columnspan=2, sticky="nsew")
+        self.short_time = tk.StringVar(spare)
         super().__init__(manager, ttk.Frame(spare))
 
     def _update_time(self, seconds: int | None = None) -> None:
         super()._update_time(seconds)
-        time, campaign_time, claimed = '', '', ''
         if self._drop is not None:
-            campaign = self._drop.campaign
-            time, campaign_time = (self._find_time(self._vars[key]["remaining"]) for key in ("drop", "campaign"))
-            claimed = f"{campaign.claimed_drops} / {campaign.total_drops} ・ 残り {campaign_time}"
-        self._time.set(time)
-        self._claimed.config(text=claimed)
-        self.short_time.set(f"残り {time}" if time else '')
+            time = self._find_time(self._vars["drop"]["remaining"])
+            self.card.time.set(time)
+            self.short_time.set(f"残り {time}")
+            self._show_rewards(self._drop)
 
     @staticmethod
     def _find_time(variable: tk.StringVar) -> str:
@@ -368,27 +338,61 @@ class Progress(gui.CampaignProgress):
     def refresh(self) -> None:
         drop = self._drop
         if drop is None:
-            self._title.set(NOTHING)
-            self._bar.set(0)
-            self._percentage.config(text='')
-            self._minutes.config(text='')
-            self._campaign.set('')
-            self._rewards.show([])
-            self._manager.tabs.switch.set("Twitch", '')
+            self._show_idle()
             return
-        self._title.set(drop.rewards_text())
-        self._bar.set(drop.progress)
-        self._percentage.config(text=f"{drop.progress:.1%}")
-        self._minutes.config(text=f"{drop.current_minutes} / {drop.required_minutes} 分")
-        self._campaign.set(drop.campaign.name)
-        self._rewards.show([self._make_row(other, other is drop) for other in drop.campaign.drops], drop.rewards_text())
+        self.card.say('')
+        self.card.show_numbers(
+            drop.rewards_text(), self.card.time.text, drop.progress, f"{drop.progress:.1%}",
+            f"{drop.current_minutes} / {drop.required_minutes} 分",
+        )
+        self._show_rewards(drop)
         self._manager.tabs.switch.set("Twitch", f"{drop.progress:.0%}")
+
+    def _show_rewards(self, drop: TimedDrop) -> None:
+        campaign = drop.campaign
+        counts = f"{campaign.claimed_drops} / {campaign.total_drops}"
+        self.card.rewards.show([
+            Row(campaign.name, strong=True, heading=True, height=30, cells=(
+                Cell(f"{counts} ・ 残り {self._find_time(self._vars['campaign']['remaining'])}", "muted"),
+            )),
+            *(self._make_row(other, other is drop) for other in campaign.drops),
+        ], drop.rewards_text())
+
+    def _show_idle(self) -> None:
+        """There's nothing to watch right now, and the inventory knows why."""
+        campaigns: list[DropsCampaign] = [
+            campaign for campaign in self._manager._twitch.inventory if campaign.active and campaign.required_minutes > 0
+        ]
+        # the others can't be earned anyway, at least not without linking the account first
+        usable = [campaign for campaign in campaigns if campaign.eligible]
+        finished = bool(usable) and all(campaign.finished for campaign in usable)
+        # the inventory is also empty while it's being loaded
+        waiting = self._manager.status.text == _("gui", "status", "idle")
+        self.card.say(ALL_CLAIMED if finished else NO_CAMPAIGNS.format("Twitch") if waiting and not campaigns else '')
+        self.short_time.set('')
+        if finished:
+            minutes = usable[0].required_minutes
+            self.card.show_numbers(FINISHED, "0:00", 1, "100%", f"{minutes} / {minutes} 分")
+            self._manager.tabs.switch.set("Twitch", "100%")
+            # the small view takes these
+            for name, value in (("rewards", FINISHED), ("percentage", "100%"), ("progress", 1)):
+                self._vars["drop"][name].set(value)
+            self._vars["campaign"]["name"].set(usable[0].name)
+        else:
+            self.card.show_numbers(NOTHING, '', 0, '', '')
+            self._manager.tabs.switch.set("Twitch", '')
+        now, rows = datetime.now(timezone.utc), []
+        for campaign in usable:
+            left = time_left(campaign.starts_at, campaign.ends_at, now)
+            rows.append(Row(campaign.name, strong=True, heading=True, height=30, cells=(Cell(left, "muted"),)))
+            rows += [self._make_row(drop, False) for drop in campaign.drops if drop.required_minutes > 0]
+        self.card.rewards.show(rows)
 
     @staticmethod
     def _make_row(drop: TimedDrop, current: bool) -> Row:
         name = drop.rewards_text() or drop.name
         if drop.is_claimed:
-            return Row(name, icon="done", icon_color="muted", color="muted", cells=(Cell("受け取り済み", "muted"),))
+            return Row(name, icon="done", icon_color="muted", color="muted", cells=(Cell(CLAIMED, "muted"),))
         elif drop.can_claim:
             return Row(name, icon="gift", icon_color="twitch", strong=True, cells=(Cell("受け取っています"),))
         elif current:
@@ -398,35 +402,14 @@ class Progress(gui.CampaignProgress):
         return Row(name, icon="later", icon_color="muted", color="muted", cells=(Cell(f"{drop.progress:.1%}", "muted"),))
 
 
-#######################
-# NEXT TO THE CARD    #
-#######################
-
-
 class Channels:
-    """The one that's being watched comes first."""
-    COLUMNS = 0.76, 1
-
     def __init__(self, manager: gui.GUIManager, side: ttk.Frame) -> None:
-        look = manager.look
         self._twitch = manager._twitch
         self._channels: dict[str, Channel] = {}
         self._watching: str | None = None
         self._selected: str | None = None
         self._planned = False
-        look.label(side, "Plate", "配信", font="heading").grid(column=0, row=0, sticky="w", padx=12)
-        head = look.frame(side, "Plate", padding=(12, 0))
-        head.grid(column=0, row=1, sticky="ew")
-        head.columnconfigure(0, weight=1)
-        for column, key in enumerate(("channel", "viewers")):
-            look.label(
-                head, "Plate", _("gui", "channels", "headings", key), role="Muted"
-            ).grid(column=column, row=0, sticky="w", pady=(4, 6))
-        self.list = RowList(side, "Plate", self.COLUMNS, pad=12, height=6 * 44, margin=side)
-        self.list.grid(column=0, row=2, sticky="nsew")
-        # a larger window leaves more space for the output too
-        side.rowconfigure(2, weight=3)
-        side.rowconfigure(3, weight=1)
+        self.list = StreamList(side)
 
     def display(self, channel: Channel, *, add: bool = False) -> None:
         if add or channel.iid in self._channels:
@@ -476,36 +459,33 @@ class Channels:
         ])
 
     def _make_row(self, channel: Channel) -> Row:
-        viewers = Cell(f"{channel.viewers:,}" if channel.viewers is not None else '')
+        make = partial(self.list.make_row, channel.name)
         if channel.iid == self._watching:
-            return Row(
-                channel.name, icon="live", icon_color="twitch", strong=True, raised=True, height=44,
-                cells=(Cell("視聴中", "twitch", True), viewers),
-            )
+            return make(channel.viewers, platform="twitch")
         elif channel.online and self._twitch.can_watch(channel):
-            return Row(channel.name, height=44, cells=(
-                Action(partial(self.switch, channel.iid), _("gui", "channels", "switch"), key=channel.iid), viewers
-            ))
-        if not channel.online:
+            return make(channel.viewers, switch=partial(self.switch, channel.iid))
+        elif not channel.online:
             state = _("gui", "channels", "pending" if channel.pending_online else "offline")
             # without the symbol at the end
-            viewers, reason = Cell(re.sub(r"\s*[^\w\s]+$", '', state), "muted"), ''
-        else:
-            reason = "Drops なし" if not channel.drops_enabled else str(channel.game or '')
-        return Row(channel.name, color="muted", height=44, cells=(Cell(reason, "muted"), viewers))
+            return make(None, reason=re.sub(r"\s*[^\w\s]+$", '', state))
+        return make(channel.viewers, reason="Drops なし" if not channel.drops_enabled else str(channel.game or ''))
+
+
+##############
+# THE OUTPUT #
+##############
 
 
 class Output(gui.ConsoleOutput):
-    """It's a part of the page for Twitch. On the other one, there's only its last line until it's opened."""
+    """It's on both of the pages, always on the one that's shown."""
     LINES = 4
     NOTICE_LINES = 9
 
-    def __init__(self, manager: gui.GUIManager, body: ttk.Frame, side: ttk.Frame) -> None:
+    def __init__(self, manager: gui.GUIManager, body: ttk.Frame, page: ttk.Frame, side: ttk.Frame) -> None:
         self._look = look = manager.look
         self._pages = manager.tabs
-        self._side = side
+        self._sides: dict[ttk.Frame, ttk.Frame] = {}
         self._notice_shown = False
-        self._place: tuple[ttk.Frame, ttk.Frame] | None = None
         # it moves from one page to the other, so it can't belong to them
         self._frame = frame = look.frame(body, "Plate")
         frame.rowconfigure(1, weight=1)
@@ -522,8 +502,6 @@ class Output(gui.ConsoleOutput):
         look.button(
             head, "Plate", "記録のフォルダを開く", icon="folder", command=self._open_logs
         ).grid(column=2, row=0)
-        self._close = look.button(head, "Plate", "閉じる", command=self.close)
-        self._close.grid(column=3, row=0, padx=(8, 0))
         self._text = text = tk.Text(
             frame, width=1, height=self.LINES, wrap="char", state="disabled", exportselection=False, borderwidth=0,
             highlightthickness=0, padx=12, pady=0, spacing1=4, spacing3=4, cursor="arrow", font=look.fonts["text"],
@@ -538,7 +516,16 @@ class Output(gui.ConsoleOutput):
             text.tag_configure(tag, lmargin2=indent)
         text.bind("<<ThemeChanged>>", lambda event: self._paint(), True)
         self._paint()
-        self._pages.add_view_event(lambda event: self.close())
+        self.add_side(page, side)
+        self._pages.add_view_event(lambda event: self._follow())
+
+    def add_side(self, page: ttk.Frame, side: ttk.Frame) -> None:
+        self._sides[page] = side
+
+    def _follow(self) -> None:
+        if (side := self._sides.get(self._pages.current)) is not None:
+            self._frame.grid(in_=side, column=0, row=3, sticky="nsew", pady=(16, 0))
+            self._frame.lift()
 
     def _paint(self) -> None:
         colors = self._look.colors
@@ -561,44 +548,8 @@ class Output(gui.ConsoleOutput):
         if not self._notice_shown:
             # there's always an empty line at the very end
             self._text.see("end-2c")
-        if self._place is not None:
-            self._stamp.config(text=stamp)
-            self._last.set(message)
 
     def show_notice(self, message: str) -> None:
         # all of it has to be visible, because that's what the user is asked for
         self._text.config(height=self.NOTICE_LINES)
         super().show_notice(message)
-
-    # the page for Kick
-
-    def add_place(self, page: ttk.Frame, side: ttk.Frame) -> None:
-        self._place = page, side
-        self._line = line = self._look.frame(side, "Plate", padding=(12, 0))
-        line.grid(column=0, row=9, sticky="sew", pady=(12, 0))
-        side.rowconfigure(9, weight=1)
-        line.columnconfigure(1, weight=1)
-        self._stamp = self._look.label(line, "Plate", role="Muted")
-        self._stamp.grid(column=0, row=0, padx=(0, 12))
-        self._last = ShortLabel(line, style="Plate.TLabel")
-        self._last.grid(column=1, row=0, sticky="ew")
-        self._look.button(
-            line, "Plate", f"{_('gui', 'output')}を開く", command=self.open
-        ).grid(column=2, row=0, padx=(12, 0))
-
-    def open(self) -> None:
-        assert self._place is not None
-        page, side = self._place
-        side.grid_remove()
-        self._frame.grid(in_=page, column=1, row=0, sticky="nsew", padx=(0, EDGE), pady=(4, EDGE))
-        self._frame.lift()
-        self._close.grid()
-        self._text.see("end")
-
-    def close(self) -> None:
-        """Back to where it's usually at"""
-        self._close.grid_remove()
-        self._frame.grid(in_=self._side, column=0, row=3, sticky="nsew", padx=0, pady=(16, 0))
-        self._frame.lift()
-        if self._place is not None:
-            self._place[1].grid()
