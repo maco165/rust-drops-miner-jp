@@ -1,10 +1,10 @@
 # Rust Drops Miner JP
 
 > [!IMPORTANT]
-> **ここは、「Kick」のタブを足した試験用のブランチ (`kick`) です。本体の [`rust-jp`](https://github.com/maco165/rust-drops-miner-jp/tree/rust-jp) には取り込みません。**
+> **ここは、Kick の Drops と新しい画面を足した、試験用のブランチ (`kick`) です。本体の [`rust-jp`](https://github.com/maco165/rust-drops-miner-jp/tree/rust-jp) には取り込みません。**
 >
 > - **使うと、Kick のアカウントも停止されるおそれがあります。** [Kick の利用規約](https://kick.com/terms-of-service) は、自動化された仕組みでのアクセスを禁じています (2026-12-25 に確認)
-> - 下のボタンの exe 版に、Kick のタブは入っていません。[ソース版](docs/install.md#ソース版) を、`git clone -b kick https://github.com/maco165/rust-drops-miner-jp` で入れてください。Windows 専用です
+> - 下のボタンの exe 版は本体です。Kick と新しい画面は入っていません。[ソース版](docs/install.md#ソース版) を、`git clone -b kick https://github.com/maco165/rust-drops-miner-jp` で入れてください。Windows 専用です
 > - Kick のログインは、アプリのフォルダの中の `kick` に残ります。人に渡さないでください
 > - [安全性の確認](#安全性) をしたのは本体だけです。Kick の部分は、そのあとに足しました
 
@@ -51,7 +51,7 @@ flowchart LR
     C["<b>変えた・足した 14%</b><br>Rust だけ、日本語、<br>暗号化、伏せ字の記録、<br>小さく表示"] --> V
 ```
 
-割合は、アプリのコードの行数で数えました (2026-12-24)。変えた所は次のとおりです。
+割合は、本体のコードの行数で数えました (2026-12-24)。変えた所は次のとおりです。
 
 | | 元のツール | この版 |
 |---|---|---|
@@ -60,7 +60,7 @@ flowchart LR
 | 保存するログイン情報 | 暗号化しない | **暗号化する** |
 | 最初の起動 | すぐにログインへ進む | **停止のおそれを読み、同意してから進む** |
 | エラーの記録 | 起動のときに指定した場合だけ | **いつも 7 日分。ログイン情報は伏せ字** |
-| 画面 | 元の画面 | **「小さく表示」と、タスクバーの進み具合を追加** |
+| 画面 | 元の画面 | **新しいデザイン (このブランチだけ)。Twitch と Kick を切り替えられる。「小さく表示」と、タスクバーの進み具合を追加** |
 | 新しい版 | 自分で見に行く | **画面でお知らせ** |
 | 入れる部品 | 多くは、その時の最新の版 | **確かめた版に固定** |
 | Twitch にすぐ切られたとき | 待たずにつなぎ直す | **間を空けてつなぎ直す** |
@@ -152,7 +152,7 @@ flowchart TD
 | `inventory.py` | キャンペーンと報酬 | なし |
 | `twitch.py` | 全体の流れ、Twitch とのやりとり | Rust だけに絞った |
 | `websocket.py` | Twitch からの知らせ | すぐに切られたときだけ待つ |
-| `gui.py` | 画面 | 日本語にして、少し足した |
+| `gui.py` | 画面の動き | 日本語にして、見た目は `jp` に移した |
 | そのほか | 設定、画像、言語、共通の処理 | なし、または小さな変更 |
 
 **`jp`: この版で足したもの**
@@ -164,6 +164,9 @@ flowchart TD
 | `logs.py` | 記録と伏せ字 |
 | `updates.py` | 新しい版のお知らせ |
 | `compact.py`、`taskbar.py` | 小さく表示、タスクバーの進み具合 |
+| `window.py`、`pages.py` | ホーム、インベントリ、設定 |
+| `look.py`、`shapes.py`、`widgets.py` | 色と書体、アイコン、画面の部品 |
+| `kick_tab.py`、`kick_drops.py`、`kick_browser.py` | Kick の画面、データ、専用のブラウザ |
 | `unix.py` | mac と Linux で、Windows と同じように守るための処理 |
 
 ## 今の状態
