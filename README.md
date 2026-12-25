@@ -165,7 +165,7 @@ flowchart TD
 | `updates.py` | 新しい版のお知らせ |
 | `compact.py`、`taskbar.py` | 小さく表示、タスクバーの進み具合 |
 | `window.py`、`pages.py` | ホーム、インベントリ、設定 |
-| `look.py`、`shapes.py`、`widgets.py` | 色と書体、アイコン、画面の部品 |
+| `look.py`、`shapes.py`、`widgets.py`、`texts.py` | 色と書体、アイコン、画面の部品、Twitch と Kick に共通の文 |
 | `kick_tab.py`、`kick_drops.py`、`kick_browser.py` | Kick の画面、データ、専用のブラウザ |
 | `unix.py` | mac と Linux で、Windows と同じように守るための処理 |
 
