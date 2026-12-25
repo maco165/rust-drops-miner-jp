@@ -55,7 +55,7 @@ FIELD: Paint = ("ink", 0.1)
 FAMILIES = "Noto Sans JP", "Yu Gothic UI", "Noto Sans CJK JP", "Hiragino Sans"
 FONTS = {
     "text": ("Medium", 14), "strong": ("bold", 14), "small": ("Medium", 13), "section": ("Black", 16),
-    "heading": ("Black", 18), "title": ("bold", 24), "time": ("Black", 76),
+    "heading": ("Black", 18), "title": ("bold", 24), "time": ("Black", 76), "link": ("Medium", 14),
 }
 THEME = "rust"
 ICON_SIZE = 20
@@ -157,9 +157,7 @@ class Look:
                 options: dict[str, Any] = {"family": special, "weight": "normal"}
             else:
                 options = {"family": family, "weight": "normal" if weight == "Medium" else "bold"}
-            fonts[name] = Font(self._root, size=-size, **options)
-        fonts["link"] = fonts["text"].copy()
-        fonts["link"].config(underline=True)
+            fonts[name] = Font(self._root, size=-size, underline=name == "link", **options)
         for name in ("TkDefaultFont", "TkTextFont"):
             nametofont(name, self._root).config(**{
                 key: fonts["text"].cget(key) for key in ("family", "size", "weight")

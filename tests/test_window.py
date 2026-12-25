@@ -216,6 +216,7 @@ def test_works_without_the_font_of_the_design(root, monkeypatch):
     monkeypatch.setattr(look, "families", lambda root: ("Courier New",))
     fonts = look.Look(root).fonts
     assert fonts["time"].cget("weight") == fonts["strong"].cget("weight") == "bold" != fonts["text"].cget("weight")
+    assert fonts["link"].cget("underline") and fonts["link"].cget("size") == fonts["text"].cget("size") == -14
 
 
 ###########
