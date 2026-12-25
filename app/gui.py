@@ -34,6 +34,7 @@ if sys.platform == "darwin":
     import AppKit
 
 import logs
+import instance
 from unix import APP_ID
 from translate import _
 from cache import ImageCache
@@ -2347,9 +2348,11 @@ class GUIManager:
             root.update()
             self._message_map = {
                 # window close request
-                win32con.WM_CLOSE: self.close,
+                win32con.WM_CLOSE: self.press_close,
                 # shutdown request
                 win32con.WM_QUERYENDSESSION: self.close,
+                # the application was started again
+                instance.get_message(): self.show_again,
             }
             # This hooks up the wnd_proc function as the message processor for the root window.
             self.old_wnd_proc = win32gui.SetWindowLong(
@@ -2467,6 +2470,30 @@ class GUIManager:
         self._close_requested.set()
         # notify client we're supposed to close
         self._twitch.close()
+        return 0
+
+    def press_close(self, *args) -> int:
+        """
+        The button at the top of the window. Usually, that only hides it.
+        """
+        if (
+            HAS_TRAY and self._twitch.settings.close_to_tray and self.running and not self.close_requested
+            # there's nothing to go on with after an error
+            and self.tray._icon_state != "error"
+        ):
+            # NOTE: this runs in the middle of a message from Windows, so it can't change the window yet
+            asyncio.get_running_loop().call_soon(self.tray.keep_running)
+            return 0
+        return self.close()
+
+    def show_again(self, *args) -> int:
+        def show() -> None:
+            self.tray.restore()
+            self._root.lift()
+            self._root.focus_force()
+
+        if self.running:
+            asyncio.get_running_loop().call_soon(show)
         return 0
 
     def close_window(self):

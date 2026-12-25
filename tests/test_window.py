@@ -22,12 +22,17 @@ from PIL.ImageTk import PhotoImage
 import gui
 import look
 import shapes
+import instance
 import widgets
 import settings as settings_module
 from settings import Settings
 from translate import _
 from constants import State
 from widgets import Action, Cell, Row, RowList
+
+if sys.platform == "win32":
+    import win32con
+    import win32gui
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "linux" and not os.environ.get("DISPLAY"), reason="needs a display"
@@ -949,6 +954,52 @@ def test_settings_work_right_away(run, monkeypatch):
         # and nothing says that it has to be started again
         texts = ' '.join(str(label.cget("text")) for label in find_all(manager.tabs._pages[SETTINGS][0], "TLabel"))
         assert "開き直すと" not in texts and "再起動" not in texts
+
+    run(check)
+
+
+@windows_only
+def test_close_button(run, monkeypatch):
+    import window
+    monkeypatch.setattr(gui, "HAS_TRAY", True)
+    monkeypatch.setattr(window, "EXPLAIN_DELAY", 0)
+
+    async def check(manager: gui.GUIManager) -> None:
+        root, tray, settings = manager._root, manager.tray, manager._twitch.settings
+        told: list[str] = []
+
+        def start() -> None:
+            tray.icon = SimpleNamespace(visible=True, stop=lambda: None, title='', icon=None)
+
+        async def press() -> None:
+            win32gui.SendMessage(manager._handle, win32con.WM_CLOSE, 0, 0)
+            await asyncio.sleep(0.05)
+            settle(root)
+
+        monkeypatch.setattr(tray, "_start", start)
+        monkeypatch.setattr(tray, "notify", lambda message, title: told.append(f"{title} {message}"))
+        manager._poll_task = SimpleNamespace(cancel=lambda: None)
+        for _i in range(2):
+            await press()
+            # it goes on, and tells how to end it only once
+            assert root.state() == "withdrawn" and not manager.close_requested
+            assert len(told) == 1 and "動き続けています" in told[0] and "「終了」" in told[0]
+            # starting it again brings the window back
+            win32gui.SendMessage(manager._handle, instance.get_message(), 0, 0)
+            await asyncio.sleep(0.05)
+            settle(root)
+            assert root.state() == "normal" and not tray.icon.visible
+        assert settings.tray_explained
+        # Windows is about to shut down
+        win32gui.SendMessage(manager._handle, win32con.WM_QUERYENDSESSION, 0, 0)
+        assert manager.close_requested
+        # there's nothing that could go on after an error, or the user doesn't want it to
+        for icon, hidden in (("error", True), ("idle", False)):
+            manager.prevent_close()
+            tray.change_icon(icon)
+            settings.close_to_tray = hidden
+            await press()
+            assert manager.close_requested and root.state() == "normal"
 
     run(check)
 

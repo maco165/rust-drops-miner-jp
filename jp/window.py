@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 CLAIM_ROW = Row('', height=44, cells=(Action(
     lambda: None, OPEN_CLAIM_PAGE, "open", hint="Twitch の報酬は、自動で受け取ります", enabled=False
 ),))
+EXPLAIN_DELAY = 1500  # ms
 SIZE = 1000, 628
 MIN_SIZE = 940, 580
 EDGE = 16
@@ -213,6 +214,17 @@ class Tray(gui.TrayIcon):
                 command=self.minimize,
             )
             self._button.grid(column=1, row=0, padx=(16, 0))
+
+    def keep_running(self) -> None:
+        """Closing the window has only hidden it. The first time, it says how to really end it."""
+        self.minimize()
+        settings = self._manager._twitch.settings
+        if self.icon is not None and settings.tray_notifications and not settings.tray_explained:
+            settings.tray_explained = True
+            # the icon needs a moment to get there
+            self._manager._root.after(EXPLAIN_DELAY, lambda: self.notify(
+                "終わるときは、このアイコンを右クリックして「終了」を選びます。", "トレイで動き続けています"
+            ))
 
 
 ##############

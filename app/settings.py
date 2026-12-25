@@ -28,6 +28,8 @@ class SettingsFile(TypedDict):
     check_updates: bool
     risk_accepted: bool
     taskbar_progress: bool
+    close_to_tray: bool
+    tray_explained: bool
 
 
 default_settings: SettingsFile = {
@@ -46,6 +48,8 @@ default_settings: SettingsFile = {
     "check_updates": True,
     "risk_accepted": False,
     "taskbar_progress": True,
+    "close_to_tray": True,
+    "tray_explained": False,
 }
 
 
@@ -74,6 +78,8 @@ class Settings:
     check_updates: bool
     risk_accepted: bool
     taskbar_progress: bool
+    close_to_tray: bool
+    tray_explained: bool
 
     PASSTHROUGH = ("_settings", "_args", "_altered")
 

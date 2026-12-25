@@ -409,6 +409,11 @@ class SettingsPage(gui.SettingsPanel):
         if self._vars["autostart"].get():
             self._autostart.select(2 if gui.HAS_TRAY and self._vars["tray"].get() else 1)
         self._add_option(section, "compact", "起動時に小さく表示", "進み具合だけの、小さな窓で始めます。")
+        if gui.HAS_TRAY:
+            self._add_option(
+                section, "close_to_tray", "閉じるボタンで最小化",
+                "× を押しても終わらず、トレイで動き続けます。終わるときは、トレイのアイコンから「終了」を選びます。",
+            )
         section.add_switch(
             _name("general", "dark_mode"), "画面を暗い色にします。", self._vars["dark_mode"], self.update_dark_mode
         )

@@ -37,6 +37,7 @@ if __name__ == "__main__":
     from settings import Settings
     from consent import confirm_risk
     from taskbar import set_app_id
+    from instance import show_running
     from updates import watch_releases
     from exceptions import CaptchaRequired
     from utils import lock_file, resource_path, set_root_icon
@@ -228,7 +229,8 @@ if __name__ == "__main__":
     success, file = lock_file(LOCK_PATH)
     try:
         if not success:
-            # already running - exit
+            # already running - show that one instead
+            show_running()
             sys.exit(3)
 
         asyncio.run(main())
