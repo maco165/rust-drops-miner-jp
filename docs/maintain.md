@@ -125,7 +125,7 @@ Windows で使わない部品 (`cryptography`、`secretstorage`、`pyobjc` な�
 できるもの:
 
 - `dist\Rust Drops Miner JP\Rust Drops Miner JP.exe`
-- `dist\Rust-Drops-Miner-JP-Kick-v1.0.0-windows.zip`。番号は `app/version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
+- `dist\Rust-Drops-Miner-JP-Kick-v1.0.1-windows.zip`。番号は `app/version.py` の `JP_VERSION` です。exe のフォルダ、`LICENSE.txt`、`THIRD-PARTY-LICENSES.txt`、`licenses` が入ります
 
 exe だけを作るときは、`tools` フォルダの `build.bat` を使います。
 `dist` の中の exe は、そのまま使わないでください。次のビルドで、隣に保存された設定とログインごと消えるためです。使うときは、フォルダを別の場所に写します。
@@ -162,10 +162,10 @@ push と公開は、持ち主の承認を得てから行います。[承認が�
 7. zip の SHA-256 を調べます
 
    ```
-   certutil -hashfile "dist\Rust-Drops-Miner-JP-Kick-v1.0.0-windows.zip" SHA256
+   certutil -hashfile "dist\Rust-Drops-Miner-JP-Kick-v1.0.1-windows.zip" SHA256
    ```
 
-8. GitHub の Releases で下書きを作ります。タグは `v1.0.0-kick` の形にし、「Target」で zip を作ったコミットを選びます。「Set as a pre-release」に必ずチェックを入れます。入れないと、こちらが「最新の版」になり、本体の README のボタンがこちらを開きます
+8. GitHub の Releases で下書きを作ります。タグは `v1.0.1-kick` の形にし、「Target」で zip を作ったコミットを選びます。「Set as a pre-release」に必ずチェックを入れます。入れないと、こちらが「最新の版」になり、本体の README のボタンがこちらを開きます
 9. 下書きに、変わったこと、SHA-256、停止のおそれの警告を書きます
 10. 下書きに zip を付けます。下の「Attach binaries」の枠に入れます。説明の欄に入れると、本文が壊れます
 11. 承認を得て、公開します
