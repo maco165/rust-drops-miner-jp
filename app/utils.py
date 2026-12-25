@@ -39,12 +39,16 @@ logger = logging.getLogger("TwitchDrops")
 
 def set_root_icon(root: tk.Tk, image_path: Path | str) -> None:
     with Image_module.open(image_path) as image:
-        icon_photo = PhotoImage(master=root, image=image)
-    root.iconphoto(True, icon_photo)  # type: ignore[arg-type]
+        # NOTE: the small ones are drawn differently, so all of them are needed
+        icon_photos = [
+            PhotoImage(master=root, image=image.ico.getimage(size))  # type: ignore[attr-defined]
+            for size in sorted(image.info["sizes"], reverse=True)
+        ]
+    root.iconphoto(True, *icon_photos)  # type: ignore[arg-type]
     # the one above is just the default, which the taskbar of Windows doesn't look at
-    root.iconphoto(False, icon_photo)  # type: ignore[arg-type]
+    root.iconphoto(False, *icon_photos)  # type: ignore[arg-type]
     # keep a reference to the PhotoImage to avoid the ResourceWarning
-    root._icon_image = icon_photo  # type: ignore[attr-defined]
+    root._icon_image = icon_photos  # type: ignore[attr-defined]
 
 
 async def first_to_complete(coros: abc.Iterable[abc.Coroutine[Any, Any, _T]]) -> _T:

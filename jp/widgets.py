@@ -1,0 +1,648 @@
+"""
+The widgets that ttk doesn't have. Most of them are drawn on a canvas, and take their colours from the look.
+"""
+from __future__ import annotations
+
+import re
+import tkinter as tk
+from tkinter import ttk
+from tkinter.font import Font, nametofont
+from dataclasses import dataclass, field
+from typing import Any, Union, Tuple, TYPE_CHECKING
+
+from PIL.ImageTk import PhotoImage
+
+import shapes
+from look import ICON_SIZE, KINDS, SURFACES, Paint, Tip, get_look
+
+if TYPE_CHECKING:
+    from collections import abc
+
+
+GAP = 12  # between an icon and its text
+WHEEL_STEP = 48  # pixels
+
+
+def shorten(text: str, font: Font, width: int) -> str:
+    """Text that doesn't fit ends with an ellipsis."""
+    if font.measure(text) <= width:
+        return text
+    while text and font.measure(text + '…') > width:
+        text = text[:-1]
+    return text.rstrip() + '…'
+
+
+def set_shown(widget: ttk.Widget, shown: bool) -> None:
+    """It keeps its place in the grid."""
+    if shown and not widget.winfo_manager():
+        widget.grid()
+    elif not shown and widget.winfo_manager():
+        widget.grid_remove()
+
+
+def on_wheel(widget: tk.Misc, scroll: abc.Callable[[int], None]) -> None:
+    """For everything that's inside of it too"""
+
+    def turn(event: tk.Event[tk.Misc]) -> None:
+        # it's only a name when the widget isn't one of Python's
+        if f"{event.widget}.".startswith(f"{widget}."):
+            scroll(1 if event.num == 5 or event.delta < 0 else -1)
+
+    for name in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        widget.bind_all(name, turn, True)
+
+
+class ShortLabel(ttk.Label):
+    """A single line that never asks for more space than it's given."""
+
+    def __init__(self, master: tk.Misc, **options: Any) -> None:
+        super().__init__(master, width=1, **options)
+        self.text = ''
+        self.bind("<Configure>", lambda event: self._update(event.width), True)
+
+    def set(self, text: str) -> None:
+        text = ' '.join(text.split())
+        if text != self.text:
+            self.text = text
+            self._update(self.winfo_width())
+
+    def _update(self, width: int) -> None:
+        font = nametofont(str(self.cget("font")) or "TkDefaultFont", self)
+        # leave some space for the label's own padding
+        self.config(text=shorten(self.text, font, width - 4))
+
+
+def wrap(text: str, font: Font, width: int) -> str:
+    """Tk only knows how to break lines between words, but there are no spaces between Japanese ones."""
+    lines: list[str] = []
+    for paragraph in text.split('\n'):
+        line = ''
+        # words made of other letters stay whole, and nothing ends up in front of its punctuation
+        for part in re.findall(r"(?:[!-~]+|[^!-~])[、。」）・？！ー]*", paragraph):
+            if line and font.measure((line + part).rstrip()) > width:
+                lines.append(line.rstrip())
+                line = part.lstrip()
+            else:
+                line += part
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+class LongLabel(ttk.Label):
+    """Takes as many lines as it needs for the width that it's given."""
+
+    def __init__(self, master: tk.Misc, text: str = '', **options: Any) -> None:
+        super().__init__(master, width=1, **options)
+        self.text = text
+        self.bind("<Configure>", lambda event: self._update(event.width), True)
+
+    def set(self, text: str) -> None:
+        if text != self.text:
+            self.text = text
+            self._update(self.winfo_width())
+
+    def _update(self, width: int) -> None:
+        if width > 1:
+            font = nametofont(str(self.cget("font")) or "TkDefaultFont", self)
+            self.config(text=wrap(self.text, font, width - 4))
+
+
+class Scroll(ttk.Scrollbar):
+    """It's only there when it's needed, and doesn't take any space from the widget next to it."""
+
+    def __init__(
+        self, widget: tk.Misc, surface: str, command: abc.Callable[..., Any], margin: tk.Misc | None = None
+    ) -> None:
+        """The margin is what's around the widget, with some space on the right. Otherwise, that's in the widget."""
+        super().__init__(
+            margin or widget.master, orient="vertical", style=f"{surface}.Vertical.TScrollbar", command=command
+        )
+        self._where = {"in_": widget, "relx": 1, "x": -9 if margin is None else 6, "y": 0, "relheight": 1}
+
+    def set(self, first: str | float, last: str | float) -> None:
+        if float(first) <= 0 and float(last) >= 1:
+            self.place_forget()
+        elif not self.winfo_manager():
+            self.place(**self._where)
+            self.lift()
+        super().set(first, last)
+
+
+class Field(ttk.Entry):
+    """Shows a hint for as long as it's empty."""
+
+    def __init__(self, master: tk.Misc, surface: str, hint: str, **options: Any) -> None:
+        look = get_look(master)
+        self._text = tk.StringVar(master)
+        super().__init__(
+            master, style=f"{surface}.TEntry", font=look.fonts["text"], textvariable=self._text, **options
+        )
+        self._hint = look.label(self, surface, hint, role="Hint")
+        self._hint.bind("<ButtonPress-1>", lambda event: self.focus_set())
+        self._right = options.get("justify") == "right"
+        self._text.trace_add("write", lambda *args: self._update())
+        self._update()
+
+    def _update(self) -> None:
+        if self._text.get():
+            self._hint.place_forget()
+        elif self._right:
+            self._hint.place(relx=1, x=-16, rely=0.5, anchor="e")
+        else:
+            self._hint.place(x=16, rely=0.5, anchor="w")
+
+
+class ChoiceBox(ttk.Combobox):
+    """One of a few texts"""
+
+    def __init__(
+        self, master: tk.Misc, surface: str, values: list[str], command: abc.Callable[[], Any], **options: Any
+    ) -> None:
+        super().__init__(
+            master, values=values, state="readonly", style=f"{surface}.TCombobox", exportselection=False, **options
+        )
+        self._command = command
+        self.bind("<<ComboboxSelected>>", lambda event: self._choose())
+        # nobody wants to choose something else just by scrolling past it
+        for name in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.bind(name, self._pass_on)
+
+    def _choose(self) -> None:
+        self.selection_clear()
+        self._command()
+
+    def _pass_on(self, event: tk.Event[ChoiceBox]) -> str:
+        self.master.event_generate("<MouseWheel>", delta=event.delta or (120 if event.num == 4 else -120))
+        return "break"
+
+
+class Painted(tk.Canvas):
+    """It's drawn again whenever its size or the colours change."""
+
+    def __init__(self, master: tk.Misc, surface: str, **options: Any) -> None:
+        super().__init__(master, borderwidth=0, highlightthickness=0, **options)
+        self._look = get_look(master)
+        self._surface = surface
+        self._planned: str | None = None
+        for event in ("<Configure>", "<<ThemeChanged>>", "<FocusIn>", "<FocusOut>"):
+            self.bind(event, lambda event: self.plan(), True)
+
+    def plan(self) -> None:
+        """Several changes in a row need only one drawing."""
+        if self._planned is None:
+            self._planned = self.after_idle(self._run)
+
+    def _run(self) -> None:
+        self._planned = None
+        self.configure(background=self._look.mix(SURFACES[self._surface], self._surface))
+        self.delete("all")
+        if (width := self.winfo_width()) > 1:
+            self.draw(width, self.winfo_height())
+
+    def draw(self, width: int, height: int) -> None:
+        raise NotImplementedError
+
+    def destroy(self) -> None:
+        if self._planned is not None:
+            self.after_cancel(self._planned)
+        super().destroy()
+
+
+class Bar(Painted):
+    def __init__(
+        self, master: tk.Misc, surface: str, color: str, *, height: int = 10, variable: tk.DoubleVar | None = None
+    ) -> None:
+        super().__init__(master, surface, width=1, height=height)
+        self._color = color
+        self.share = 0.0
+        if variable is not None:
+            variable.trace_add("write", lambda *args: self.set(variable.get()))
+
+    def set(self, share: float) -> None:
+        if share != self.share:
+            self.share = share
+            self.plan()
+
+    def draw(self, width: int, height: int) -> None:
+        look, surface = self._look, self._surface
+        self._photo = PhotoImage(shapes.draw_bar(
+            width, height, self.share, look.colors[self._color], look.mix(("ink", 0.14), surface),
+            look.mix(SURFACES[surface], surface),
+        ), master=self)
+        self.create_image(0, 0, image=self._photo, anchor="nw")
+
+
+class BigTime(Painted):
+    """The time that's left, in large digits"""
+    HEIGHT, BASELINE = 80, 68
+
+    def __init__(self, master: tk.Misc, surface: str) -> None:
+        super().__init__(master, surface, width=1, height=self.HEIGHT)
+        self.text = ''
+
+    def set(self, text: str) -> None:
+        if text != self.text:
+            self.text = text
+            self.plan()
+
+    def draw(self, width: int, height: int) -> None:
+        if not self.text:
+            return
+        colors, small, large = self._look.colors, self._look.fonts["strong"], self._look.fonts["time"]
+        word = self.create_text(
+            0, self.BASELINE + small.metrics("descent"), text="あと", font=small, fill=colors["muted"], anchor="sw"
+        )
+        left = self.bbox(word)[2] + GAP
+        if (needed := large.measure(self.text)) > width - left:
+            self._smaller = large.copy()
+            self._smaller.config(size=int(large.cget("size") * (width - left) / needed))
+            large = self._smaller
+        self.create_text(
+            left, self.BASELINE + large.metrics("descent"), text=self.text, font=large, fill=colors["ink"], anchor="sw"
+        )
+
+
+@dataclass(frozen=True)
+class Action:
+    """A button in a row. The rows get created again all the time, so it's the rest that tells them apart."""
+    command: abc.Callable[[], Any] = field(compare=False)
+    text: str = ''
+    icon: str = ''
+    hint: str = ''  # for those without a text
+    kind: str = "Soft"
+    key: str = ''
+
+
+@dataclass(frozen=True)
+class Cell:
+    text: str
+    color: str = "ink"
+    strong: bool = False
+
+
+@dataclass(frozen=True)
+class Row:
+    text: str
+    tail: str = ''  # goes on right behind it, but isn't as strong
+    icon: str = ''
+    icon_color: str = "ink"
+    color: str = "ink"
+    strong: bool = False
+    raised: bool = False
+    heading: bool = False  # starts where the icons of the others are
+    height: int = 36
+    # one for each of the columns
+    cells: tuple[Union[Cell, Action, Tuple[Action, ...], None], ...] = ()
+
+
+@dataclass
+class _Spot:
+    """Where a button is right now"""
+    area: tuple[int, int, int, int]
+    action: Action
+    item: int
+    surface: str
+
+
+class RowList(Painted):
+    """
+    A list with buttons in its rows. Only what can be seen gets drawn, so it can be as long as it has to.
+    """
+    RADIUS = 12
+    LINE = 22
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        surface: str,
+        # where these end, as a part of the width
+        columns: tuple[float, ...] = (1,),
+        *,
+        pad: int = 0,
+        indent: bool = True,
+        # the height that it asks for, unless that's as much as the rows need
+        height: int | None = None,
+        margin: tk.Misc | None = None,
+    ) -> None:
+        super().__init__(master, surface, width=1, height=height or 1, takefocus=False)
+        self.rows: list[Row] = []
+        self._columns = columns
+        self._pad = pad
+        self._indent = ICON_SIZE + GAP if indent else 0
+        self._fits = height is None
+        self._limit: int | None = None
+        self._tops: list[int] = [0]
+        self._top = 0
+        self._spots: list[_Spot] = []
+        self._hovered: Action | None = None
+        self._pressed: Action | None = None
+        # the one that the keyboard is on
+        self._chosen = 0
+        # the row that matters the most, and if it still has to be scrolled to
+        self._main: str | None = None
+        self._reveal = False
+        self._tip = Tip(self)
+        self._scroll = Scroll(self, surface, self._scroll_to, margin)
+        self.bind("<Motion>", lambda event: self._hover(self._find(event)))
+        self.bind("<Leave>", lambda event: self._hover(None))
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<MouseWheel>", lambda event: self._move(-WHEEL_STEP * (1 if event.delta > 0 else -1)))
+        self.bind("<Button-4>", lambda event: self._move(-WHEEL_STEP))
+        self.bind("<Button-5>", lambda event: self._move(WHEEL_STEP))
+        self.bind("<Up>", lambda event: self._choose(-1))
+        self.bind("<Down>", lambda event: self._choose(1))
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda event: self._run_chosen())
+
+    def show(self, rows: list[Row], main: str | None = None) -> None:
+        """The main one gets scrolled to, but only once. After that, it's up to the user."""
+        changed = rows != self.rows
+        self.rows = rows
+        if main != self._main:
+            self._main, self._reveal = main, True
+        if changed:
+            self.configure(takefocus=bool(self._get_actions()))
+            self.plan()
+
+    # where everything is
+
+    def _get_actions(self) -> list[tuple[int, Action]]:
+        return [
+            (index, action) for index, row in enumerate(self.rows) for cell in row.cells
+            for action in ((cell,) if isinstance(cell, Action) else cell if isinstance(cell, tuple) else ())
+        ]
+
+    def _get_font(self, strong: bool) -> Font:
+        return self._look.fonts["strong" if strong else "text"]
+
+    def _measure(self, action: Action) -> tuple[int, int]:
+        height = 32 if action.kind == "Soft" else 36
+        if not action.text:
+            return height, height
+        return self._get_font(True).measure(action.text) + 28 + (ICON_SIZE + 6 if action.icon else 0), height
+
+    def _is_wrapped(self, row: Row, width: int) -> bool:
+        """A wide button goes below the text when there isn't enough space next to it."""
+        if not row.cells or not isinstance(action := row.cells[-1], Action) or action.kind == "Soft":
+            return False
+        needed = self._get_font(row.strong).measure(row.text) + GAP + self._measure(action)[0]
+        return self._indent + needed > width - self._pad * 2
+
+    def _place(self, width: int) -> None:
+        self._tops = tops = [0]
+        for row in self.rows:
+            tops.append(tops[-1] + (self.LINE + 4 + 36 if self._is_wrapped(row, width) else row.height))
+        height = tops[-1] if self._limit is None else min(tops[-1], self._limit)
+        if self._fits and int(self.cget("height")) != height:
+            self.configure(height=height)
+
+    def set_limit(self, height: int) -> None:
+        """From there on, it has to be scrolled."""
+        height = max(self.LINE * 4, height)
+        if height != self._limit:
+            self._limit = height
+            self.plan()
+
+    def _scroll_to(self, command: str, number: str, unit: str = '') -> None:
+        if command == "moveto":
+            self._move(round(float(number) * self._tops[-1]) - self._top)
+        else:
+            self._move(int(number) * (WHEEL_STEP if unit == "units" else self.winfo_height()))
+
+    def _move(self, pixels: int) -> None:
+        top = max(0, min(self._top + pixels, self._tops[-1] - self.winfo_height()))
+        if top != self._top:
+            self._top = top
+            self._hover(None)
+            self.plan()
+
+    # drawing
+
+    def draw(self, width: int, height: int) -> None:
+        self._place(width)
+        total = max(1, self._tops[-1])
+        if self._reveal:
+            self._reveal = False
+            index = next((index for index, row in enumerate(self.rows) if row.text == self._main), 0)
+            # together with the one before it
+            self._top = self._tops[max(0, index - 1)]
+        self._top = max(0, min(self._top, total - height))
+        self._scroll.set(self._top / total, (self._top + height) / total)
+        self._spots.clear()
+        for row, top, bottom in zip(self.rows, self._tops, self._tops[1:]):
+            if bottom > self._top and top < self._top + height:
+                self._draw_row(row, top - self._top, bottom - self._top, width)
+        self._paint_spots()
+
+    def _draw_row(self, row: Row, top: int, bottom: int, width: int) -> None:
+        look, surface = self._look, self._surface
+        if row.raised:
+            surface = "Raised"
+            image = look.round(self.RADIUS * 2, bottom - top, self.RADIUS, "raised", self._surface)
+            self.create_image(0, top, image=image, anchor="nw")
+            self.create_image(width, top, image=image, anchor="ne")
+            self.create_rectangle(
+                self.RADIUS, top, width - self.RADIUS, bottom, fill=look.colors["raised"], width=0
+            )
+        wrapped = self._is_wrapped(row, width)
+        middle = top + self.LINE // 2 if wrapped else (top + bottom) // 2
+        left = self._pad
+        if row.icon:
+            self.create_image(left, middle, image=look.icon(row.icon, row.icon_color), anchor="w")
+        if not row.heading:
+            left += self._indent
+        limit = width - self._pad
+        if wrapped:
+            assert isinstance(row.cells[-1], Action)
+            size = self._measure(row.cells[-1])
+            self._draw_action(row.cells[-1], self._pad + size[0], bottom - size[1] // 2, surface)
+        else:
+            for index, (column, cell) in enumerate(zip(self._columns, row.cells)):
+                start = self._draw_cell(cell, round(width * column) - self._pad, middle, surface)
+                if index == 0:
+                    limit = start - GAP
+        font, tail_font = self._get_font(row.strong), self._get_font(False)
+        text = shorten(row.text, font, limit - left - tail_font.measure(row.tail))
+        color = look.colors[row.color]
+        self.create_text(left, middle, text=text, font=font, fill=color, anchor="w")
+        if row.tail:
+            self.create_text(
+                left + font.measure(text), middle, text=row.tail, font=tail_font, fill=color, anchor="w"
+            )
+
+    def _draw_cell(
+        self, cell: Cell | Action | tuple[Action, ...] | None, right: int, middle: int, surface: str
+    ) -> int:
+        """Returns where it starts."""
+        if isinstance(cell, Cell):
+            font = self._get_font(cell.strong)
+            self.create_text(
+                right, middle, text=cell.text, font=font, fill=self._look.colors[cell.color], anchor="e"
+            )
+            return right - font.measure(cell.text)
+        elif isinstance(cell, Action):
+            cell = (cell,)
+        for action in reversed(cell or ()):
+            right = self._draw_action(action, right, middle, surface) - 4
+        return right
+
+    def _draw_action(self, action: Action, right: int, middle: int, surface: str) -> int:
+        look = self._look
+        width, height = self._measure(action)
+        left, top = right - width, middle - height // 2
+        item = self.create_image(left, top, anchor="nw")
+        self._spots.append(_Spot((left, top, right, top + height), action, item, surface))
+        paint = KINDS[action.kind][3]
+        if not action.text:
+            self.create_image((left + right) // 2, middle, image=look.icon(action.icon, paint, surface))
+        else:
+            self.create_text(
+                left + 14, middle, text=action.text, font=self._get_font(True), fill=look.mix(paint, surface),
+                anchor="w",
+            )
+            if action.icon:
+                self.create_image(right - 10, middle, image=look.icon(action.icon, paint, surface), anchor="e")
+        return left
+
+    def _paint_spots(self) -> None:
+        actions = self._get_actions()
+        chosen = None
+        if actions and self.focus_get() is self:
+            chosen = actions[min(self._chosen, len(actions) - 1)][1]
+        for spot in self._spots:
+            normal, hover, pressed, _ = KINDS[spot.action.kind]
+            paint: Paint = normal
+            if spot.action == self._hovered:
+                paint = pressed if spot.action == self._pressed else hover
+            width, height = spot.area[2] - spot.area[0], spot.area[3] - spot.area[1]
+            self.itemconfigure(spot.item, image=self._look.round(
+                width, height, height / 2, paint, spot.surface, ring=spot.action == chosen
+            ))
+
+    # the mouse and the keyboard
+
+    def _find(self, event: tk.Event[RowList]) -> Action | None:
+        return next((
+            spot.action for spot in self._spots
+            if spot.area[0] <= event.x < spot.area[2] and spot.area[1] <= event.y < spot.area[3]
+        ), None)
+
+    def _hover(self, action: Action | None) -> None:
+        if action != self._hovered:
+            self._hovered = action
+            self.configure(cursor="hand2" if action is not None else '')
+            if action is not None and action.hint:
+                self._tip.plan(action.hint)
+            else:
+                self._tip.hide()
+            self._paint_spots()
+
+    def _press(self, event: tk.Event[RowList]) -> None:
+        self._tip.hide()
+        self._pressed = self._find(event)
+        self._paint_spots()
+
+    def _release(self, event: tk.Event[RowList]) -> None:
+        pressed, self._pressed = self._pressed, None
+        self._paint_spots()
+        if pressed is not None and self._find(event) == pressed:
+            pressed.command()
+
+    def _choose(self, step: int) -> None:
+        if actions := self._get_actions():
+            self._chosen = max(0, min(self._chosen + step, len(actions) - 1))
+            index = actions[self._chosen][0]
+            # it has to be visible
+            self._move(min(0, self._tops[index] - self._top))
+            self._move(max(0, self._tops[index + 1] - self._top - self.winfo_height()))
+            self._paint_spots()
+
+    def _run_chosen(self) -> None:
+        if actions := self._get_actions():
+            actions[min(self._chosen, len(actions) - 1)][1].command()
+
+
+class PlatformSwitch(Painted):
+    """Says how far each of them is, and shows the one that's chosen."""
+    HEIGHT, INSIDE, EDGE = 52, 44, 4
+
+    def __init__(self, master: tk.Misc, command: abc.Callable[[str], None]) -> None:
+        super().__init__(master, "Plate", width=1, height=self.HEIGHT, takefocus=True, cursor="hand2")
+        self._command = command
+        self.selected: str | None = None
+        # name -> how far it is, and if there's a reward to be claimed
+        self.states: dict[str, tuple[str, bool]] = {}
+        self._hovered: str | None = None
+        self.bind("<Motion>", lambda event: self._hover(self._find(event.x)))
+        self.bind("<Leave>", lambda event: self._hover(None))
+        self.bind("<ButtonRelease-1>", lambda event: self._choose(self._find(event.x)))
+        self.bind("<Left>", lambda event: self._step(-1))
+        self.bind("<Right>", lambda event: self._step(1))
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda event: self._step(0))
+
+    def set(self, name: str, percent: str, ready: bool = False) -> None:
+        if self.states.get(name) != (percent, ready):
+            self.states[name] = percent, ready
+            self.configure(width=self._get_areas()[-1][2] + self.EDGE)
+            self.plan()
+
+    def select(self, name: str | None) -> None:
+        self.selected = name
+        self.plan()
+
+    def _get_areas(self) -> list[tuple[str, int, int]]:
+        """Name, start and end"""
+        fonts, areas, left = self._look.fonts, [], self.EDGE
+        for name, (percent, ready) in self.states.items():
+            width = 38 + fonts["section"].measure(name) + 20
+            width += 10 + fonts["strong"].measure(percent) if percent else 0
+            width += 10 + ICON_SIZE if ready else 0
+            areas.append((name, left, left + width))
+            left += width + self.EDGE
+        return areas
+
+    def draw(self, width: int, height: int) -> None:
+        look, middle = self._look, height // 2
+        self.create_image(0, 0, image=look.round(width, height, height / 2, "raised", "Plate"), anchor="nw")
+        focused = self.focus_get() is self
+        for name, left, right in self._get_areas():
+            percent, ready = self.states[name]
+            selected = name == self.selected
+            if selected or name == self._hovered:
+                self.create_image(left, self.EDGE, anchor="nw", image=look.round(
+                    right - left, self.INSIDE, self.INSIDE / 2, "ink" if selected else ("ink", 0.08), "Raised",
+                    ring=selected and focused, clear=True,
+                ))
+            text, behind = ("plate", "ink") if selected else ("ink", "raised")
+            self.create_image(left + 12, middle, image=look.icon("square", name.lower()), anchor="w")
+            left += 38
+            self.create_text(
+                left, middle, text=name, font=look.fonts["section"], fill=look.colors[text], anchor="w"
+            )
+            left += look.fonts["section"].measure(name) + 10
+            if percent:
+                self.create_text(
+                    left, middle, text=percent, font=look.fonts["strong"], fill=look.mix((text, 0.72, behind), "Plate"),
+                    anchor="w",
+                )
+            if ready:
+                self.create_image(right - 20, middle, image=look.icon("gift", text), anchor="e")
+
+    def _find(self, x: int) -> str | None:
+        return next((name for name, left, right in self._get_areas() if left <= x < right), None)
+
+    def _hover(self, name: str | None) -> None:
+        if name != self._hovered:
+            self._hovered = name
+            self.plan()
+
+    def _choose(self, name: str | None) -> None:
+        if name is not None:
+            self._command(name)
+
+    def _step(self, step: int) -> None:
+        names = list(self.states)
+        index = names.index(self.selected) if self.selected in names else 0
+        self._choose(names[max(0, min(index + step, len(names) - 1))])
