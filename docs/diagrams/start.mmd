@@ -1,0 +1,14 @@
+flowchart LR
+    A(["安全のための<br>説明を読む"]) --> B["<b>入れる</b><br>Git と Python を入れて<br>setup_env.bat を開く"]
+    B --> C["<b>起動する</b><br>run_dev.bat を開いて<br>「始める」を押す"]
+    C --> T["<b>Twitch にログイン</b><br>「ログイン」を押すと<br>ブラウザが開く"]
+    C --> K["<b>Kick にログイン</b><br>上の「Kick」を選んで<br>「ログイン」を押す"]
+    T --> D(["あとは自動"])
+    K --> D
+
+    classDef twitch fill:#4a3d6b,color:#ffffff
+    classDef kick fill:#2f5a2a,color:#ffffff
+    classDef edge fill:#e6e9eb,color:#15181a
+    class T twitch
+    class K kick
+    class A,D edge

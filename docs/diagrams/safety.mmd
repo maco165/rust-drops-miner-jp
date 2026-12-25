@@ -1,0 +1,25 @@
+flowchart TB
+    subgraph T["Twitch"]
+        direction LR
+        T1["<b>パスワード</b><br>別のブラウザで開いた<br>Twitch のページにだけ入れる"] --> T2["<b>アプリに渡るもの</b><br>ログインの印だけ"]
+        T2 --> T3[("<b>保存する場所</b><br>cookies.jar<br>(暗号化する)")]
+        T3 --> T4["<b>送る相手</b><br>Twitch だけ"]
+    end
+    subgraph K["Kick"]
+        direction LR
+        K1["<b>パスワード</b><br>専用の Chrome で開いた<br>Kick のページにだけ入れる"] --> K2["<b>アプリに渡るもの</b><br>ログインの印だけ"]
+        K2 --> K3[("<b>保存する場所</b><br>専用の Chrome<br>(kick フォルダ)")]
+        K3 --> K4["<b>送る相手</b><br>Kick だけ"]
+    end
+    T ~~~ K
+
+    classDef twitch fill:#4a3d6b,color:#ffffff
+    classDef kick fill:#2f5a2a,color:#ffffff
+    classDef twitchEnd fill:#a970ff,color:#0e1011
+    classDef kickEnd fill:#53fc18,color:#0e1011
+    class T1,T2,T3 twitch
+    class K1,K2,K3 kick
+    class T4 twitchEnd
+    class K4 kickEnd
+    style T fill:#312d44,color:#e6e9eb
+    style K fill:#233624,color:#e6e9eb
