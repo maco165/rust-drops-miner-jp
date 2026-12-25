@@ -3,10 +3,10 @@ from __future__ import annotations
 import gc
 import tkinter as tk
 from tkinter import ttk
-from tkinter.font import nametofont
 from typing import TYPE_CHECKING
 
 from gui import LinkLabel
+from look import get_look
 
 if TYPE_CHECKING:
     from settings import Settings
@@ -37,27 +37,32 @@ class ConsentWindow(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.accepted: bool = False
         self._understood = tk.BooleanVar(self, False)
-        self._set_style(dark)
+        # NOTE: this one dies together with the dummy root, so the main window isn't affected
+        look = get_look(self)
+        if dark != look.dark:
+            look.apply(dark)
 
-        frame = ttk.Frame(self, padding=16)
+        frame = look.frame(self, "Plate", padding=24)
         frame.grid(column=0, row=0, sticky="nsew")
-        ttk.Label(frame, text=HEADING, font=self._bold).grid(column=0, row=0, sticky="w")
-        ttk.Label(frame, text=TEXT).grid(column=0, row=1, sticky="w", pady=(12, 0))
-        LinkLabel(frame, text=f"Rust の Drops のページ ({LINK})", link=LINK).grid(
-            column=0, row=2, sticky="w"
-        )
+        look.label(frame, "Plate", HEADING, font="section").grid(column=0, row=0, sticky="w")
+        look.label(frame, "Plate", TEXT).grid(column=0, row=1, sticky="w", pady=(12, 0))
+        LinkLabel(
+            frame, text=f"Rust の Drops のページ ({LINK})", link=LINK, style="Link.Plate.TLabel",
+            font=look.fonts["link"],
+        ).grid(column=0, row=2, sticky="w")
         self.checkbox = ttk.Checkbutton(
-            frame, text=CHECKBOX, variable=self._understood, command=self._update_button
+            frame, text=CHECKBOX, variable=self._understood, command=self._update_button, style="Plate.TCheckbutton"
         )
-        self.checkbox.grid(column=0, row=3, sticky="w", pady=(16, 0))
-        buttons = ttk.Frame(frame)
-        buttons.grid(column=0, row=4, sticky="e", pady=(16, 0))
-        self.start_button = ttk.Button(
-            buttons, text="始める", command=self._accept, state="disabled"
+        self.checkbox.grid(column=0, row=3, sticky="w", pady=(20, 0))
+        buttons = look.frame(frame, "Plate")
+        buttons.grid(column=0, row=4, sticky="e", pady=(20, 0))
+        self.start_button = look.button(
+            buttons, "Plate", "始める", kind="Primary", height=40, command=self._accept, state="disabled"
         )
         self.start_button.grid(column=0, row=0)
-        self.quit_button = ttk.Button(buttons, text="やめる", command=self.destroy)
+        self.quit_button = look.button(buttons, "Plate", "やめる", height=40, command=self.destroy)
         self.quit_button.grid(column=1, row=0, padx=(8, 0))
+        look.paint_title_bar(self)
 
         self.update_idletasks()
         x = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
@@ -66,30 +71,6 @@ class ConsentWindow(tk.Toplevel):
         self.deiconify()
         self.lift()
         self.checkbox.focus_force()
-
-    def _set_style(self, dark: bool) -> None:
-        # NOTE: these die together with the dummy root, so the main window isn't affected
-        style = ttk.Style(self)
-        default_font = nametofont("TkDefaultFont", self)
-        self._bold = default_font.copy()
-        self._bold.config(weight="bold")
-        self._underlined = default_font.copy()
-        self._underlined.config(underline=True)
-        if not dark:
-            style.configure("Link.TLabel", font=self._underlined, foreground="blue")
-            return
-        # same colors as in GUIManager.apply_theme
-        bg, fg, surface, border, muted = "#1e1e1e", "#e6e6e6", "#252525", "#3c3c3c", "#b3b3b3"
-        style.theme_use("clam")
-        style.configure("Link.TLabel", font=self._underlined, foreground="#4ea3ff")
-        style.configure(".", background=bg, foreground=fg, bordercolor=border, focuscolor=muted)
-        style.configure("TButton", background=surface)
-        style.map(
-            "TButton",
-            background=[("active", "#2a2a2a"), ("pressed", border)],
-            foreground=[("disabled", "#777777")],
-        )
-        style.map("TCheckbutton", background=[("active", bg)])
 
     def _update_button(self) -> None:
         self.start_button.config(state="normal" if self._understood.get() else "disabled")

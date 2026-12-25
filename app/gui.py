@@ -38,8 +38,7 @@ from unix import APP_ID
 from translate import _
 from cache import ImageCache
 from version import __version__
-from taskbar import TaskbarProgress
-from compact import CompactView, window_title
+from compact import window_title
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
 from constants import (
@@ -57,17 +56,19 @@ from constants import (
     PriorityMode,
 )
 if sys.platform == "win32":
-    from kick_tab import KickTab
     from registry import RegistryKey, ValueType, ValueNotFound
 
 
 if TYPE_CHECKING:
+    from look import Look
     from twitch import Twitch
     from channel import Channel
     from settings import Settings
     from inventory import DropsCampaign, TimedDrop
 
 
+# NOTE: this build has a window of its own, see window.py and pages.py. The classes in here do the actual work for it.
+# Those that aren't needed anymore are still here, so that changes from upstream can be merged without conflicts.
 logger = logging.getLogger("TwitchDrops")
 # NOTE: the original application has it on Linux too. Many desktops there don't show the icon,
 # and there'd be no way to get back a window that's hidden behind it.
@@ -2328,89 +2329,10 @@ class GUIManager:
         # Image cache for displaying images
         self._cache = ImageCache(self)
 
-        # style adjustements
-        self._style = style = ttk.Style(root)
-        # theme
-        theme = ''
-        # theme = style.theme_names()[6]
-        # style.theme_use(theme)
-        # fix treeview's background color from tags not working (also see '_fixed_map')
-        style.map(
-            "Treeview",
-            foreground=self._fixed_map("foreground"),
-            background=self._fixed_map("background"),
-        )
-        # add padding to the tab names
-        style.configure("TNotebook.Tab", padding=[8, 4])
-        # Skip these for classic theme or macOS
-        if theme != "classic" and sys.platform != "darwin":
-            # remove Notebook.focus from the Notebook.Tab layout tree to avoid an ugly dotted line
-            # on tab selection. We fold the Notebook.focus children into Notebook.padding children.
-            original = style.layout("TNotebook.Tab")
-            sublayout = original[0][1]["children"][0][1]
-            sublayout["children"] = sublayout["children"][0][1]["children"]
-            style.layout("TNotebook.Tab", original)
-            # remove Checkbutton.focus dotted line from checkbuttons
-            style.configure("TCheckbutton", padding=0)
-            original = style.layout("TCheckbutton")
-            sublayout = original[0][1]["children"]
-            sublayout[1] = sublayout[1][1]["children"][0]
-            del original[0][1]["children"][1]
-            style.layout("TCheckbutton", original)
-        # label style - green, yellow and red text
-        style.configure("green.TLabel", foreground="green")
-        style.configure("yellow.TLabel", foreground="goldenrod")
-        style.configure("red.TLabel", foreground="red")
-        # fonts storage
-        self._fonts: dict[str, Font] = {}
-        # end of style changes
-
-        root_frame = ttk.Frame(root, padding=8)
-        root_frame.grid(column=0, row=0, sticky="nsew")
-        root.rowconfigure(0, weight=1)
-        root.columnconfigure(0, weight=1)
-        # Notebook
-        self.tabs = Notebook(self, root_frame)
-        # Tray icon - place after notebook so it draws on top of the tabs space
-        buttons_frame = ttk.Frame(root_frame)
-        buttons_frame.grid(column=0, row=0, sticky="ne")
-        self.tray = TrayIcon(self, buttons_frame)
-        self.taskbar = TaskbarProgress(self)
-        # Main tab
-        main_frame = ttk.Frame(root_frame, padding=8)
-        self.tabs.add_tab(main_frame, name=_("gui", "tabs", "main"))
-        self.status = StatusBar(self, main_frame)
-        self.websockets = WebsocketStatus(self, main_frame)
-        self.login = LoginForm(self, main_frame)
-        self.progress = CampaignProgress(self, main_frame)
-        self.output = ConsoleOutput(self, main_frame)
-        self.channels = ChannelList(self, main_frame)
-        self.compact = CompactView(self, root_frame, buttons_frame)
-        # Inventory tab
-        inv_frame = ttk.Frame(root_frame, padding=8)
-        self.inv = InventoryOverview(self, inv_frame)
-        self.tabs.add_tab(inv_frame, name=_("gui", "tabs", "inventory"))
-        # Settings tab
-        settings_frame = ttk.Frame(root_frame, padding=8)
-        self.settings = SettingsPanel(self, settings_frame)
-        self.tabs.add_tab(settings_frame, name=_("gui", "tabs", "settings"))
-        # Help tab
-        help_frame = ttk.Frame(root_frame, padding=8)
-        self.help = HelpTab(self, help_frame)
-        self.tabs.add_tab(help_frame, name=_("gui", "tabs", "help"))
-        # Kick tab
-        self.kick: KickTab | None = None
-        if sys.platform == "win32":
-            kick_frame = ttk.Frame(root_frame, padding=8)
-            self.tabs.add_tab(kick_frame, name="Kick")
-            self.kick = KickTab(
-                kick_frame,
-                Path(WORKING_DIR, "kick"),
-                lambda ready: self.tabs.rename_tab(kick_frame, "Kick ★" if ready else "Kick"),
-            )
-        # clamp minimum window size (update geometry first)
-        root.update_idletasks()
-        root.minsize(width=root.winfo_reqwidth(), height=root.winfo_reqheight())
+        # NOTE: this one is made out of the classes above, so it can't be imported before them
+        import window
+        self.look: Look
+        window.build(self)
         # register logging handler
         self._handler = _TKOutputHandler(self)
         self._handler.setFormatter(OUTPUT_FORMATTER)
@@ -2443,11 +2365,6 @@ class GUIManager:
             # use old-style window closing protocol for non-windows platforms
             root.protocol("WM_DELETE_WINDOW", self.close)
             root.protocol("WM_DESTROY_WINDOW", self.close)
-        # Save current theme and apply palette after widgets are created
-        try:
-            self._orig_theme_name = self._style.theme_use()
-        except Exception:
-            self._orig_theme_name = ''
         self.apply_theme(self._twitch.settings.dark_mode)
         if self._twitch.settings.compact:
             self.compact.show()
@@ -2457,21 +2374,6 @@ class GUIManager:
             self._root.after_idle(self.tray.minimize)
         else:
             self._root.after_idle(self._root.deiconify)
-
-    # https://stackoverflow.com/questions/56329342/tkinter-treeview-background-tag-not-working
-    def _fixed_map(self, option):
-        # Fix for setting text colour for Tkinter 8.6.9
-        # From: https://core.tcl.tk/tk/info/509cafafae
-        #
-        # Returns the style map for 'option' with any styles starting with
-        # ('!disabled', '!selected', ...) filtered out.
-
-        # style.map() returns an empty list for missing options, so this
-        # should be future-safe.
-        return [
-            elm for elm in self._style.map("Treeview", query_opt=option)
-            if elm[:2] != ("!disabled", "!selected")
-        ]
 
     def wnd_proc(self, hwnd, msg, w_param, l_param):
         """
@@ -2592,6 +2494,7 @@ class GUIManager:
         self.tray.restore()
         # what needs the attention is visible only in the full window
         self.compact.hide()
+        self.tabs.show_home()
         self._root.focus_set()
         if sound:
             self._root.bell()
@@ -2621,232 +2524,10 @@ class GUIManager:
         self.output.print(message, error=error)
         logs.file_logger.log(logging.ERROR if error else logging.INFO, message)
 
-    def _set_title_bar_color(self, color: int) -> None:
-        """
-        Set the Windows title bar color to match the theme.
-        Only works on Windows with DWM enabled.
-
-        Args:
-            color: ARGB color value (e.g., 0x001E1E1E for dark gray).
-        """
-        if sys.platform != "win32":
-            return
-        # DWMWA_CAPTION_COLOR = 35
-        DWMWA_CAPTION_COLOR = 35
-        hwnd = self._root.winfo_id()
-        frame_hwnd = ctypes.windll.user32.GetParent(hwnd)
-        color_value = ctypes.c_int(color)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            frame_hwnd,
-            DWMWA_CAPTION_COLOR,
-            ctypes.byref(color_value),
-            ctypes.sizeof(ctypes.c_int),
-        )
-
     def apply_theme(self, dark: bool) -> None:
-        """
-        Apply dark/light palette to ttk styles and Tk widgets in a minimal, non-invasive way.
-        """
-        # Palette
-        if dark:
-            # Switch to a configurable ttk theme for better color control
-            if sys.platform != "darwin" and self._style.theme_use() != "clam":
-                self._style.theme_use("clam")
-            bg = "#1e1e1e"
-            fg = "#e6e6e6"
-            sel_bg = "#094771"
-            sel_fg = "#ffffff"
-            link = "#4ea3ff"
-            surface = "#252525"
-            header = "#2a2a2a"
-            fieldbg = "#2b2b2b"
-            border = "#3c3c3c"
-            muted = "#b3b3b3"
-            accent = "#0d99ff"
-        else:
-            # Restore original theme if we changed it
-            if getattr(self, "_orig_theme_name", '') and self._style.theme_use() == "clam":
-                self._style.theme_use(self._orig_theme_name)
-            # Use platform defaults but ensure toggling back is readable
-            bg = "#f0f0f0"
-            fg = "#000000"
-            sel_bg = "#cce5ff"
-            sel_fg = "#000000"
-            link = "blue"
-            surface = "#ffffff"
-            header = "#eeeeee"
-            fieldbg = "#ffffff"
-            border = "#cccccc"
-            muted = "#404040"
-            accent = "#0a84ff"
-
-        # Setting theme for macOS
-        if sys.platform == "darwin":
-            app = AppKit.NSApplication.sharedApplication()
-            if dark:
-                appearance = AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua)
-            else:
-                appearance = AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameAqua)
-            app.setAppearance_(appearance)
-
-        s = self._style
-        # Fonts
-        default_font = nametofont("TkDefaultFont")
-        self._fonts["default"] = default_font
-        # Font - button style with a larger font
-        self._fonts["large"] = default_font.copy()
-        self._fonts["large"].config(size=10)
-        s.configure("Large.TButton", font=self._fonts["large"])
-        # Font - button style for sorting arrows
-        self._fonts["arrow"] = default_font.copy()
-        self._fonts["arrow"].config(size=16)
-        s.configure("Arrow.TButton", font=self._fonts["arrow"])
-        s.configure("Arrow.TButton", padding=-4)  # reduce padding on arrow buttons
-        # Font - label style that mimics links
-        self._fonts["underlined"] = default_font.copy()
-        self._fonts["underlined"].config(underline=True)
-        s.configure("Link.TLabel", font=self._fonts["underlined"], foreground=link)
-        # Font - label style with a monospace font
-        self._fonts["monospaced"] = default_font.copy()
-        self._fonts["monospaced"].config(family="Courier New", size=10)
-        s.configure("MS.TLabel", font=self._fonts["monospaced"])
-
-        # Base containers and labels
-        s.configure("TFrame", background=bg, foreground=fg)
-        s.configure("TLabel", background=bg, foreground=fg)
-        s.configure("TLabelframe", background=bg, foreground=fg)
-        s.configure("TLabelframe.Label", background=bg, foreground=fg)
-        # Buttons and checks
-        s.configure("TButton", background=surface, foreground=fg, bordercolor=border)
-        s.map(
-            "TButton",
-            background=[("active", header), ("pressed", border)],
-            foreground=[("disabled", muted)],
-        )
-        s.configure(
-            "TCheckbutton",
-            background=bg,
-            foreground=fg,
-            focuscolor=bg,
-            bordercolor=border,
-        )
-        s.map(
-            "TCheckbutton",
-            # Remove hover visuals by mapping active/pressed to the base background
-            background=[
-                ("active", bg),
-                ("pressed", bg),
-            ],
-            foreground=[("disabled", muted)],
-            indicatorcolor=[
-                ("selected", accent if dark else fg),
-                ("!selected", border),
-            ],
-        )
-        # Notebook
-        s.configure("TNotebook", background=bg, bordercolor=border)
-        s.configure("TNotebook.Tab", background=surface, foreground=fg, bordercolor=border)
-        s.map(
-            "TNotebook.Tab",
-            background=[("selected", header), ("active", header)],
-            foreground=[("disabled", muted)],
-        )
-        # Entries/Combos
-        s.configure(
-            "TEntry", fieldbackground=fieldbg, background=fieldbg, foreground=fg, insertcolor=fg
-        )
-        s.configure(
-            "TCombobox", fieldbackground=fieldbg, background=fieldbg, foreground=fg, arrowcolor=fg
-        )
-        # Ensure readability for readonly comboboxes (Language, Priority mode)
-        s.map(
-            "TCombobox",
-            foreground=[("readonly", fg), ("disabled", muted)],
-            fieldbackground=[("readonly", fieldbg)],
-            background=[("readonly", fieldbg)],
-            arrowcolor=[("readonly", fg)],
-        )
-        s.map("TEntry", foreground=[("disabled", muted)])
-        # Treeview
-        s.configure(
-            "Treeview",
-            background=surface,
-            fieldbackground=surface,
-            foreground=fg,
-            bordercolor=border,
-        )
-        s.map(
-            "Treeview",
-            background=[("selected", sel_bg)],
-            foreground=[("selected", sel_fg)],
-        )
-        s.configure("Treeview.Heading", background=header, foreground=fg, bordercolor=border)
-        # Progressbar
-        s.configure("TProgressbar", background=accent, troughcolor=surface)
-        # Scrollbars
-        s.configure(
-            "Vertical.TScrollbar",
-            background=surface,
-            troughcolor=bg,
-            arrowcolor=fg,
-            bordercolor=border,
-        )
-        s.configure(
-            "Horizontal.TScrollbar",
-            background=surface,
-            troughcolor=bg,
-            arrowcolor=fg,
-            bordercolor=border,
-        )
-
-        # Pure Tk widgets
-        # Console text
-        self.output.configure_theme(bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg)
-        # Listboxes
-        self.settings._priority_list.configure_theme(
-            bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg
-        )
-        self.settings._exclude_list.configure_theme(
-            bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg
-        )
-        # Inventory canvas
-        self.inv.configure_theme(bg=bg)
-
-        # Tk option database for selection/popup list readability (affects Tk-backed widgets)
-        # Global selection colors and listbox defaults (covers Combobox dropdown)
-        self._root.option_add("*selectBackground", sel_bg)
-        self._root.option_add("*selectForeground", sel_fg)
-        # Combobox dropdown list (Tk Listbox)
-        for key in (
-            "*TCombobox*Listbox.background",
-            "*TCombobox*Listbox.Background",
-            "*Listbox.background",
-        ):
-            self._root.option_add(key, surface)
-        for key in (
-            "*TCombobox*Listbox.foreground",
-            "*TCombobox*Listbox.Foreground",
-            "*Listbox.foreground",
-        ):
-            self._root.option_add(key, fg)
-        for key in (
-            "*TCombobox*Listbox.selectBackground",
-            "*Listbox.selectBackground",
-        ):
-            self._root.option_add(key, sel_bg)
-        for key in (
-            "*TCombobox*Listbox.selectForeground",
-            "*Listbox.selectForeground",
-        ):
-            self._root.option_add(key, sel_fg)
-
-        # Set Windows title bar color to match dark theme
-        if dark:
-            # Use dark gray color 0x001E1E1E (ARGB format, matches bg color #1e1e1e)
-            self._set_title_bar_color(0x001E1E1E)
-        else:
-            # Reset to system default title bar color
-            self._set_title_bar_color(0xFFFFFFFF)
+        if dark != self.look.dark:
+            self.look.apply(dark)
+        self.look.paint_title_bar(self._root)
         self.compact.fit()
 
 

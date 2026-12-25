@@ -225,10 +225,10 @@ def test_game_selection_is_not_shown(settings):
         try:
             root.deiconify()
             texts = []
-            for tab in (1, 2):
-                manager.tabs._nb.select(tab)
+            for page, *_rest in manager.tabs._pages[1:3]:
+                manager.tabs.show(page)
                 root.update()
-                texts.append(shown_texts(root.nametowidget(manager.tabs._nb.select())))
+                texts.append(shown_texts(page))
             return texts[0], texts[1], bool(manager.inv._filters["not_linked"].get())
         finally:
             root.destroy()
@@ -236,7 +236,7 @@ def test_game_selection_is_not_shown(settings):
     inventory, options, not_linked = asyncio.run(main())
     # these two prove that the tabs have been read at all
     assert _("gui", "inventory", "filter", "upcoming") in inventory
-    assert _("gui", "settings", "general", "dark_mode") in options
+    assert _("gui", "settings", "general", "dark_mode").strip().rstrip(':：') in options
     assert _("gui", "inventory", "filter", "excluded") not in inventory
     assert _("gui", "settings", "priority") not in options
     assert _("gui", "settings", "exclude") not in options

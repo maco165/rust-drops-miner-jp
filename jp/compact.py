@@ -3,9 +3,9 @@ from __future__ import annotations
 import re
 from tkinter import ttk
 from typing import TYPE_CHECKING
-from tkinter.font import nametofont
 
 from constants import WINDOW_TITLE
+from widgets import Bar, ShortLabel
 
 if TYPE_CHECKING:
     from gui import GUIManager
@@ -23,34 +23,6 @@ def window_title(drop: TimedDrop | None, *, subone: bool = False) -> str:
     return f"{drop.progress:.0%} 残り {hours}:{minutes:02} - {WINDOW_TITLE}"
 
 
-class ShortLabel(ttk.Label):
-    """
-    A single-line label that never asks for more space than it's given.
-    Text that doesn't fit ends with an ellipsis.
-    """
-    def __init__(self, master: ttk.Widget):
-        super().__init__(master, width=1)
-        self._full_text: str = ''
-        self.bind("<Configure>", lambda event: self._shorten(event.width))
-
-    def set(self, text: str) -> None:
-        text = ' '.join(text.split())
-        if text != self._full_text:
-            self._full_text = text
-            self._shorten(self.winfo_width())
-
-    def _shorten(self, width: int) -> None:
-        font = nametofont("TkDefaultFont")
-        # leave some space for the label's own padding
-        width -= 4
-        text = self._full_text
-        if font.measure(text) > width:
-            while text and font.measure(text + '…') > width:
-                text = text[:-1]
-            text = text.rstrip() + '…'
-        self.config(text=text)
-
-
 class CompactView:
     """
     Shows only the current drop, by swapping the contents of the main window.
@@ -58,7 +30,8 @@ class CompactView:
     NOTE: Don't use 'resizable' in here. It makes Tk replace the native window,
     and that disconnects GUIManager.wnd_proc from it.
     """
-    WIDTH = 344
+    WIDTH = 360
+    EDGE = 12
     STATUS_INTERVAL = 250  # ms
 
     def __init__(self, manager: GUIManager, full_frame: ttk.Frame, buttons_frame: ttk.Frame):
@@ -72,36 +45,34 @@ class CompactView:
         self._geometry: tuple[str, str] = ('', '')  # size, position
         self._minsize: tuple[int, int] = (1, 1)
         self._maxsize: tuple[int, int] = (1, 1)
-        ttk.Button(
-            buttons_frame, text="小さく表示", command=self.show
+        look = manager.look
+        look.button(
+            buttons_frame, "Plate", kind="Round", height=40, icon="small", hint="小さく表示", command=self.show
         ).grid(column=0, row=0)
 
-        self._frame = frame = ttk.Frame(root, padding=8)
+        self._frame = frame = look.frame(root, "Plate", padding=self.EDGE)
         frame.columnconfigure(0, weight=1)
         drop_vars = manager.progress._vars["drop"]
-        self._rewards = ShortLabel(frame)
+        self._rewards = ShortLabel(frame, style="Plate.TLabel", font=look.fonts["strong"])
         self._rewards.grid(column=0, row=0, sticky="ew")
-        ttk.Button(
-            frame, text="元に戻す", command=self.hide
-        ).grid(column=1, row=0, sticky="e", padx=(4, 0))
-        ttk.Label(
-            frame, textvariable=drop_vars["percentage"]
+        look.button(
+            frame, "Plate", "元に戻す", height=32, command=self.hide
+        ).grid(column=1, row=0, sticky="e", padx=(8, 0))
+        look.label(
+            frame, "Plate", font="strong", textvariable=drop_vars["percentage"]
         ).grid(column=0, row=1, sticky="w")
-        ttk.Label(
-            frame, textvariable=drop_vars["remaining"]
+        look.label(
+            frame, "Plate", textvariable=manager.progress.short_time
         ).grid(column=0, row=1, columnspan=2, sticky="e")
-        ttk.Progressbar(
-            frame,
-            mode="determinate",
-            length=self.WIDTH,
-            maximum=1,
-            variable=drop_vars["progress"],
-        ).grid(column=0, row=2, columnspan=2, pady=2)
-        self._campaign = ShortLabel(frame)
+        bar = Bar(frame, "Plate", "twitch", variable=drop_vars["progress"])
+        # this is what decides about the width of the window
+        bar.config(width=self.WIDTH - 2 * self.EDGE)
+        bar.grid(column=0, row=2, columnspan=2, pady=(4, 6))
+        self._campaign = ShortLabel(frame, style="Muted.Plate.TLabel")
         self._campaign.grid(column=0, row=3, sticky="ew")
-        self._claimed = ttk.Label(frame)
+        self._claimed = look.label(frame, "Plate", role="Muted")
         self._claimed.grid(column=1, row=3, sticky="e")
-        self._status = ShortLabel(frame)
+        self._status = ShortLabel(frame, style="Muted.Plate.TLabel")
         self._status.grid(column=0, row=4, columnspan=2, sticky="ew")
         self.update(None)
 
@@ -117,7 +88,7 @@ class CompactView:
             self._claimed.config(text=f"({campaign.claimed_drops}/{campaign.total_drops})")
 
     def _update_status(self) -> None:
-        self._status.set(str(self._manager.status._label.cget("text")))
+        self._status.set(self._manager.status.text)
         self._status_timer = self._root.after(self.STATUS_INTERVAL, self._update_status)
 
     def fit(self) -> None:

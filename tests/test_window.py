@@ -1,0 +1,658 @@
+"""
+Checks the window of this build: what it shows, and what happens when it's used. Everything in it is made up.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import asyncio
+import logging
+import tkinter as tk
+from collections import abc
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from tkinter.font import Font
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from PIL import Image, ImageChops
+from PIL.ImageTk import PhotoImage
+
+import gui
+import look
+import shapes
+import widgets
+import settings as settings_module
+from settings import Settings
+from translate import _
+from constants import State
+from widgets import Action, Cell, Row, RowList
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "linux" and not os.environ.get("DISPLAY"), reason="needs a display"
+)
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
+TWITCH, INVENTORY, SETTINGS, KICK = range(4)
+
+
+def settle(widget: tk.Misc) -> None:
+    for _i in range(3):
+        widget.update()
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch) -> abc.Callable[..., None]:
+    monkeypatch.setattr(settings_module, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(gui, "WORKING_DIR", tmp_path)
+    _.set_language("日本語")
+
+    def runner(check: abc.Callable[[gui.GUIManager], abc.Awaitable[None]], **options) -> None:
+        settings = Settings(SimpleNamespace(tray=False, dump=False, logging_level=40))
+        for name, value in options.items():
+            setattr(settings, name, value)
+
+        async def main() -> None:
+            manager = gui.GUIManager(MagicMock(settings=settings))
+            try:
+                manager._root.deiconify()
+                settle(manager._root)
+                await check(manager)
+            finally:
+                manager.stop()
+                manager.close_window()
+
+        asyncio.run(main())
+
+    yield runner
+    _.set_language("English")
+
+
+@pytest.fixture
+def root() -> abc.Iterator[tk.Tk]:
+    window = tk.Tk()
+    window.geometry("400x300")
+    yield window
+    window.destroy()
+
+
+def make_channel(number: int, **options) -> SimpleNamespace:
+    values = {"online": True, "pending_online": False, "drops_enabled": True, "game": "Rust", "viewers": 2000 - number}
+    return SimpleNamespace(iid=str(number), name=f"channel_{number}", **{**values, **options})
+
+
+def make_campaign(name: str = "Campaign", **options) -> SimpleNamespace:
+    now = datetime.now(timezone.utc)
+
+    class Hashable(SimpleNamespace):
+        __hash__ = object.__hash__
+
+    campaign = Hashable(**{
+        "name": name, "game": SimpleNamespace(name="Rust"), "active": True, "upcoming": False, "expired": False,
+        "finished": False, "eligible": True, "link_url": "https://example.com/", "image_url": "", "allowed_channels": [],
+        "starts_at": now, "ends_at": now + timedelta(days=3), "progress": 0.3, "claimed_drops": 1, "total_drops": 3,
+        "remaining_minutes": 176, "required_minutes": 240, **options,
+    })
+    campaign.drops = [
+        SimpleNamespace(
+            id=f"{name}/{reward}", name=reward, campaign=campaign, benefits=[SimpleNamespace(name=reward, image_url="")],
+            rewards_text=lambda reward=reward: reward, is_claimed=claimed, can_claim=False, can_earn=lambda: True,
+            required_minutes=required, current_minutes=current, remaining_minutes=required - current,
+            progress=current / required, starts_at=campaign.starts_at, ends_at=campaign.ends_at,
+        )
+        for reward, current, required, claimed in (("Hat", 60, 60, True), ("Box", 64, 120, False), ("Door", 64, 240, False))
+    ]
+    return campaign
+
+
+def show(manager: gui.GUIManager, number: int) -> None:
+    manager.tabs.show(manager.tabs._pages[number][0])
+    settle(manager._root)
+
+
+def click(widget: tk.Misc, area: tuple[int, int, int, int]) -> None:
+    x, y = (area[0] + area[2]) // 2, (area[1] + area[3]) // 2
+    for event in ("<Motion>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+        widget.event_generate(event, x=x, y=y)
+        settle(widget)
+
+
+def find_all(widget: tk.Misc, kind: str) -> list[tk.Misc]:
+    children = widget.winfo_children()
+    return [child for child in children if child.winfo_class() == kind] + [
+        found for child in children for found in find_all(child, kind)
+    ]
+
+
+##########
+# SHAPES #
+##########
+
+
+def test_paths():
+    assert shapes.trace("M1 2l3 4H9v-1.5.5z") == [[(1, 2), (4, 6), (9, 6), (9, 4.5), (9, 5), (1, 2)]]
+    # half of a circle, on either side
+    for sweep, side in ((1, -3), (0, 3)):
+        line, = shapes.trace(f"M0 0A3 3 0 0 {sweep} 6 0")
+        assert line[-1] == pytest.approx((6, 0)) and max(line, key=lambda point: abs(point[1]))[1] == pytest.approx(side)
+    parts = shapes._split([(0, 0), (10, 0)], (4, 2))
+    assert parts == [[(0, 0), (4, 0)], [(6, 0), (10, 0)]] or parts == [[(0, 0), (4, 0)], [(6, 0), (10, 0)], [(12, 0)]]
+
+
+@pytest.mark.parametrize("name", shapes.ICONS)
+def test_icons_can_be_seen(name):
+    alpha = shapes.draw_icon(name, 20, "#ffffff").getchannel('A')
+    left, top, right, bottom = alpha.getbbox()
+    assert 1 <= left < right <= 19 and 1 <= top < bottom <= 19
+    assert alpha.getextrema()[1] > 200
+
+
+def test_icon_files_are_up_to_date():
+    import icons
+    for name, state in icons.STATES.items():
+        with Image.open(icons.ROOT / "app" / "icons" / f"{name}.ico") as file:
+            assert file.info["sizes"] == {(size, size) for size in icons.SIZES}
+            for size in (16, 256):
+                expected = shapes.draw_logo(size, state, *shapes.LOGO_COLORS[state == "error"])
+                assert ImageChops.difference(file.ico.getimage((size, size)).convert("RGBA"), expected).getbbox() is None
+
+
+def test_bar():
+    colors = "#ff0000", "#00ff00", "#0000ff"
+    for share, red in ((0, 0), (0.001, 10), (0.5, 50), (1, 100), (1.7, 100)):
+        image = shapes.draw_bar(100, 10, share, *colors)
+        assert sum(image.getpixel((x, 5)) == (255, 0, 0) for x in range(100)) == pytest.approx(red, abs=2)
+
+
+########
+# LOOK #
+########
+
+
+def get_contrast(first: str, second: str) -> float:
+    def get_light(color: str) -> float:
+        parts = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        red, green, blue = (part / 12.92 if part <= 0.03928 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    lights = sorted((get_light(first), get_light(second)), reverse=True)
+    return (lights[0] + 0.05) / (lights[1] + 0.05)
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_texts_are_readable(root, dark):
+    theme = look.Look(root, dark=dark)
+    lookup = theme.style.lookup
+    for surface in look.SURFACES:
+        for role in ('', "Muted.", "Link.") + (("Hint.",) if surface in ("Plate", "Raised") else ()):
+            style = f"{role}{surface}.TLabel"
+            contrast = get_contrast(str(lookup(style, "foreground")), str(lookup(style, "background")))
+            assert contrast >= 4.5, (style, contrast)
+    for kind, (normal, hover, pressed, text) in look.KINDS.items():
+        for paint in (normal, hover):
+            for surface in ("Kick",) if kind == "Kick" else ("Plate", "Raised", "Twitch", "Kick"):
+                assert get_contrast(theme.mix(text, surface), theme.mix(paint, surface)) >= 4.5, (kind, paint, surface)
+
+
+def test_colors_can_change_at_any_time(run):
+    async def check(manager: gui.GUIManager) -> None:
+        manager.status.update("someone を視聴中")
+        manager.display_drop(make_campaign().drops[1], countdown=False)
+        for dark in (False, True):
+            manager.apply_theme(dark)
+            settle(manager._root)
+            colors = look.DARK if dark else look.LIGHT
+            assert manager.output._text.cget("background") == colors["plate"]
+            assert manager.progress._bar.cget("background") == manager.look.mix(look.SURFACES["Twitch"], "Twitch")
+            # the icons are still the same objects, but look different
+            icon = manager.look._images["icon", "live", "twitch", "Plate", 20][0]
+            pixel = manager._root.tk.call(str(icon), "get", 10, 10)
+            assert tuple(map(int, pixel)) == tuple(int(colors["twitch"][i:i + 2], 16) for i in (1, 3, 5))
+
+    run(check)
+
+
+def test_works_without_the_font_of_the_design(root, monkeypatch):
+    monkeypatch.setattr(look, "families", lambda root: ("Courier New",))
+    fonts = look.Look(root).fonts
+    assert fonts["time"].cget("weight") == fonts["strong"].cget("weight") == "bold" != fonts["text"].cget("weight")
+
+
+###########
+# WIDGETS #
+###########
+
+
+def test_lines_of_japanese_text(root):
+    font = Font(root, size=-14)
+    text = "Kick の規約は、自動のアクセスを禁じています。「受け取る」を押してください (いつものブラウザで)。\n次の行"
+    for width in range(60, 500, 20):
+        lines = widgets.wrap(text, font, width).split('\n')
+        assert ''.join(lines).replace(' ', '') == text.replace(' ', '').replace('\n', '')
+        assert not [line for line in lines if line[:1] in "、。」）ー"]
+        assert not [line for line in lines if font.measure(line) > width + 2 * font.measure('。')]
+        # the words made of other letters stay whole
+        assert any("Kick" in line for line in lines) and lines[-1] == "次の行"[-len(lines[-1]):]
+
+
+def test_rows(root):
+    pressed: list[str] = []
+    table = RowList(root, "Plate", (0.7, 1), pad=12, height=100)
+    table.pack(fill="both", expand=True)
+    names = [f"row {i}" for i in range(500)]
+
+    def make_rows() -> list[Row]:
+        # new buttons every time, like in the window
+        return [Row(name, height=40, cells=(
+            Action(lambda name=name: pressed.append(name), "Press", key=name),
+            (Action(lambda: None, icon="up", key=name), Action(lambda name=name: pressed.append(f"-{name}"), icon="close", key=name)),
+        )) for name in names]
+
+    table.show(make_rows())
+    settle(root)
+
+    def find(name: str, icon: str = '') -> tuple[int, int, int, int]:
+        return next(spot.area for spot in table._spots if (spot.action.key, spot.action.icon) == (name, icon))
+
+    # only what can be seen is there
+    assert len(table._spots) == 3 * 8 and len(table.find_all()) < 100
+    click(table, find("row 0"))
+    click(table, find("row 1", "close"))
+    assert pressed == ["row 0", "-row 1"]
+    # the rows are updated between pressing the button and letting it go
+    x, y = find("row 1")[:2]
+    table.event_generate("<ButtonPress-1>", x=x + 5, y=y + 5)
+    table.show(make_rows())
+    settle(root)
+    table.event_generate("<ButtonRelease-1>", x=x + 5, y=y + 5)
+    assert pressed[2:] == ["row 1"]
+    # but not when the mouse has left it
+    table.event_generate("<ButtonPress-1>", x=x + 5, y=y + 5)
+    table.event_generate("<ButtonRelease-1>", x=1, y=1)
+    assert len(pressed) == 3
+    table.event_generate("<MouseWheel>", delta=-120, x=5, y=5)
+    settle(root)
+    assert table._top == widgets.WHEEL_STEP
+    table._scroll_to("moveto", "1.0")
+    settle(root)
+    assert table._top == 500 * 40 - table.winfo_height() and table._spots[-1].action.key == "row 499"
+    # everything can be reached with the keyboard
+    table.focus_force()
+    settle(root)
+    table._chosen = 0
+    for key in ("<Down>", "<Down>", "<Return>", "<Down>", "<space>"):
+        table.event_generate(key)
+        settle(root)
+    assert pressed[3:] == ["-row 0", "row 1"] and table._top <= 40
+
+
+def test_rows_scroll_to_the_main_one_only_once(root):
+    table = RowList(root, "Kick", height=80)
+    table.pack(fill="x")
+    rows = [Row(f"row {i}", cells=(Cell('0'),)) for i in range(20)]
+    table.show(rows, "row 9")
+    settle(root)
+    assert table._top == 8 * 36
+    table._move(-100)
+    table.show(rows[:-1], "row 9")
+    settle(root)
+    assert table._top == 8 * 36 - 100
+    table.show(rows, "row 12")
+    settle(root)
+    assert table._top == 11 * 36
+
+
+def test_wide_button_goes_below_a_long_name(root):
+    root.geometry("300x300")
+    table = RowList(root, "Kick")
+    table.pack(fill="x")
+    button = Action(lambda: None, "a rather long button", "open", kind="Kick")
+    for name, height in (("short", 44), ("a name that is a lot longer than it should be", 62)):
+        table.show([Row(name, height=44, cells=(button,)), Row("next")])
+        settle(root)
+        assert table._tops == [0, height, height + 36] and table.winfo_height() == height + 36
+
+
+def test_field_with_a_hint(root):
+    field = widgets.Field(root, "Plate", "hint")
+    field.pack()
+    settle(root)
+    assert field.get() == '' and field._hint.winfo_ismapped()
+    field.insert(0, "text")
+    settle(root)
+    assert field.get() == "text" and not field._hint.winfo_ismapped()
+    field.delete(0, "end")
+    settle(root)
+    assert field._hint.winfo_ismapped()
+
+
+##############
+# THE WINDOW #
+##############
+
+
+def test_every_page_is_there(run):
+    async def check(manager: gui.GUIManager) -> None:
+        pages = [entry[0] for entry in manager.tabs._pages]
+        assert [entry[1] for entry in manager.tabs._pages][:3] == ["Twitch", "インベントリ", "設定"]
+        # in every order, because Tk forgets about some of them otherwise
+        for number in (1, 2, 0, 2, 1, 0) + ((3, 1, 3, 2, 3, 0) if len(pages) > 3 else ()):
+            show(manager, number)
+            assert [bool(page.winfo_ismapped()) for page in pages] == [page is pages[number] for page in pages]
+            assert pages[number].winfo_width() > 900 and manager.tabs.current_tab() == number
+
+    run(check)
+
+
+@windows_only
+def test_switching_between_twitch_and_kick(run):
+    async def check(manager: gui.GUIManager) -> None:
+        switch, pages = manager.tabs.switch, manager.tabs._pages
+        assert switch.selected == "Twitch"
+        (_name, left, right) = switch._get_areas()[1]
+        click(switch, (left, 0, right, 52))
+        assert switch.selected == "Kick" and pages[KICK][0].winfo_ismapped()
+        switch.focus_force()
+        settle(switch)
+        switch.event_generate("<Left>")
+        settle(switch)
+        assert switch.selected == "Twitch" and pages[TWITCH][0].winfo_ismapped()
+        # it says how far both of them are, no matter which one is shown
+        manager.display_drop(make_campaign().drops[1], countdown=False)
+        manager.kick._show_state("45%", True)
+        assert switch.states == {"Twitch": ("53%", False), "Kick": ("45%", True)}
+        show(manager, SETTINGS)
+        assert switch.selected is None
+        # what needs the user is on the page for Twitch
+        manager.grab_attention(sound=False)
+        settle(switch)
+        assert switch.selected == "Twitch"
+        manager.clear_drop()
+        assert switch.states["Twitch"] == ('', False)
+
+    run(check)
+
+
+def test_progress(run):
+    async def check(manager: gui.GUIManager) -> None:
+        progress = manager.progress
+        assert progress._title.text == "進めている報酬はありません" and not progress._time.text and not progress._rewards.rows
+        campaign = make_campaign()
+        manager.display_drop(campaign.drops[1], countdown=False)
+        settle(manager._root)
+        assert progress._title.text == "Box" and progress._time.text == "0:56:00"
+        assert progress._bar.share == pytest.approx(64 / 120) and progress._minutes.cget("text") == "64 / 120 分"
+        assert progress._campaign.text == "Campaign" and progress._claimed.cget("text") == "1 / 3 ・ 残り 2:56:00"
+        assert [(row.text, row.icon, row.cells[0].text) for row in progress._rewards.rows] == [
+            ("Hat", "done", "受け取り済み"), ("Box", "now", "53.3%"), ("Door", "later", "26.7%")
+        ]
+        # another reward of the same campaign has changed
+        campaign.drops[2].can_claim = True
+        manager.inv.update_drop(campaign.drops[2])
+        assert progress._rewards.rows[2].icon == "gift"
+        manager.clear_drop()
+        assert not progress._rewards.rows and not progress._time.text
+
+    run(check)
+
+
+@pytest.mark.parametrize("language, text", [("日本語", "someone を視聴中"), ("English", "Watching: someone")])
+def test_status(run, language, text):
+    async def check(manager: gui.GUIManager) -> None:
+        _.set_language(language)
+        assert _("status", "watching").format(channel="someone") == text
+        manager.status.update(text)
+        row, = manager.status._line.rows
+        assert row.icon == "live" and row.text + row.tail == text == manager.status.text
+        manager.status.update(_("gui", "status", "idle"))
+        row, = manager.status._line.rows
+        assert row.icon == "later" and row.text == _("gui", "status", "idle")
+
+    run(check)
+
+
+def test_connections(run):
+    async def check(manager: gui.GUIManager) -> None:
+        sockets, label = manager.websockets, manager.websockets._lamp._label
+        good, bad = (str(manager.look.icon("dot", color)) for color in ("muted", "rust"))
+        assert str(label.cget("image")[0]) == bad
+        sockets.update(0, status="接続済み", topics=42)
+        assert label.cget("text") == "接続済み 42 / 50" and str(label.cget("image")[0]) == good
+        sockets.update(1, status="再接続中...", topics=8)
+        assert label.cget("text") == "再接続中... 50 / 100" and str(label.cget("image")[0]) == bad
+        sockets.remove(1)
+        assert label.cget("text") == "接続済み 42 / 50"
+
+    run(check)
+
+
+def test_channels(run):
+    async def check(manager: gui.GUIManager) -> None:
+        channels, client = manager.channels, manager._twitch
+        client.can_watch = lambda channel: channel.online and channel.drops_enabled and channel.game == "Rust"
+        added = [make_channel(number) for number in range(150)]
+        added[2:6] = [
+            make_channel(2, online=False, viewers=None), make_channel(3, online=False, pending_online=True),
+            make_channel(4, drops_enabled=False), make_channel(5, game="Chess"),
+        ]
+        for channel in added:
+            channels.display(channel, add=True)
+        channels.set_watching(added[7])
+        # it isn't on the list
+        channels.display(make_channel(999))
+        settle(manager._root)
+        rows = channels.list.rows
+        assert len(rows) == 150 and rows[0].text == "channel_7" and rows[0].cells[0].text == "視聴中"
+        assert [(row.cells[0].text, row.cells[1].text) for row in rows[1:7]] == [
+            ("切り替え", "2,000"), ("切り替え", "1,999"), ('', "オフライン"), ('', "オフライン中"),
+            ("Drops なし", "1,996"), ("Chess", "1,995"),
+        ]
+        assert channels.get_selection() is None
+        click(channels.list, channels.list._spots[1].area)
+        client.state_change.assert_called_with(State.CHANNEL_SWITCH)
+        assert channels.get_selection() is added[1]
+        manager._root.event_generate("<Escape>")
+        settle(manager._root)
+        assert channels.get_selection() is None
+        channels.switch("1")
+        channels.remove(added[1])
+        assert channels.get_selection() is None
+        channels.clear_watching()
+        settle(manager._root)
+        assert len(channels.list.rows) == 149 and not any(row.raised for row in channels.list.rows)
+        channels.clear()
+        settle(manager._root)
+        assert not channels.list.rows
+
+    run(check)
+
+
+def test_login_button_is_only_there_when_needed(run):
+    async def check(manager: gui.GUIManager) -> None:
+        login = manager.login
+        button, label = login._button, login._lamp._label
+        login.update(_("gui", "login", "logging_in"), None)
+        assert not button.winfo_manager() and label.cget("text") == "Twitch ログイン中..."
+        waiting = asyncio.create_task(login.wait_for_login_press())
+        await asyncio.sleep(0.01)
+        # the message in the output says to press this one
+        assert button.winfo_manager() and button.cget("text") == "ログイン" and button.instate(["!disabled"])
+        button.invoke()
+        await waiting
+        assert not button.winfo_manager()
+        login.update(_("gui", "login", "logged_in"), 123456)
+        # the ID isn't something to have on every screenshot
+        assert label.cget("text") == "Twitch ログイン済み"
+
+    run(check)
+
+
+@windows_only
+def test_output_on_both_pages(run):
+    async def check(manager: gui.GUIManager) -> None:
+        output, text = manager.output, manager.output._text
+        for number in range(9):
+            manager.print(f"line {number}")
+        logging.getLogger("TwitchDrops").error("one\ntwo")
+        settle(manager._root)
+        assert text.winfo_ismapped() and text.get("1.0", "end").count('\t') == 11
+        # the last line can be seen, and isn't an empty one
+        assert text.dlineinfo("end-2c") is not None and text.get("end-2c linestart", "end-2c").endswith("\ttwo")
+        show(manager, KICK)
+        assert not text.winfo_ismapped() and output._last.text == "ERROR: one two"
+        output.open()
+        settle(manager._root)
+        assert text.winfo_ismapped() and text.winfo_height() > 300 and not output._last.winfo_ismapped()
+        # leaving the page closes it
+        show(manager, TWITCH)
+        assert text.winfo_ismapped() and text.winfo_height() < 200
+        show(manager, KICK)
+        assert not text.winfo_ismapped() and output._last.winfo_ismapped()
+
+    run(check)
+
+
+def test_inventory(run):
+    async def check(manager: gui.GUIManager) -> None:
+        page, picture = manager.inv, PhotoImage(Image.new("RGB", (80, 80)))
+        manager._cache.get = AsyncMock(return_value=picture)
+        show(manager, INVENTORY)
+        assert page._empty.winfo_ismapped()
+        campaigns = [
+            make_campaign("now"), make_campaign("later", active=False, upcoming=True, eligible=False),
+            make_campaign("over", active=False, expired=True), make_campaign("done", finished=True),
+        ]
+        await asyncio.gather(*map(page.add_campaign, campaigns))
+        settle(manager._root)
+
+        def shown() -> list[str]:
+            return [campaign.name for campaign in campaigns if page._campaigns[campaign]["frame"].winfo_ismapped()]
+
+        assert shown() == ["now", "later"] and not page._empty.winfo_ismapped()
+        boxes = {str(box.cget("text")): box for box in find_all(manager.tabs._pages[INVENTORY][0], "TCheckbutton")}
+        assert list(boxes) == ["リンクなし", "予定", "期限切れ", "終了"]
+        for name, expected in (
+            ("リンクなし", ["now"]), ("期限切れ", ["now", "over"]), ("終了", ["now", "over", "done"]),
+        ):
+            # right away, without pressing anything else
+            boxes[name].invoke()
+            settle(manager._root)
+            assert shown() == expected
+        # there's a scroll bar, and the wheel works everywhere
+        canvas = page._page
+        canvas.yview_moveto(0)
+        frame = page._campaigns[campaigns[0]]["frame"]
+        assert canvas.yview()[1] < 1
+        find_all(frame, "TLabel")[0].event_generate("<MouseWheel>", delta=-120)
+        settle(manager._root)
+        assert canvas.yview()[0] > 0
+        # it's not lost, even when it's a lot shorter than what has been scrolled
+        canvas.yview_moveto(1)
+        page.clear()
+        settle(manager._root)
+        assert page._empty.winfo_ismapped() and not page._drops
+
+    run(check)
+
+
+def test_settings(run, monkeypatch):
+    async def check(manager: gui.GUIManager) -> None:
+        settings, page = manager._twitch.settings, manager.tabs._pages[SETTINGS][0]
+        show(manager, SETTINGS)
+        boxes = {str(box.cget("text")): box for box in find_all(page, "TCheckbutton")}
+        # the ones that are named after the setting they change
+        for text, name in (
+            ("ダークモード", "dark_mode"), ("起動時に小さく表示", "compact"), ("新しい版を確認", "check_updates"),
+            ("バッジとエモートに一部対応", "enable_badges_emotes"), ("受け取れるドロップの追加確認", "available_drops_check"),
+        ) + ((("トレイ通知", "tray_notifications"), ("タスクバーに進み具合", "taskbar_progress")) if gui.HAS_TRAY else ()):
+            for _i in range(2):
+                before = getattr(settings, name)
+                boxes[text].invoke()
+                assert getattr(settings, name) is not before
+        assert "自動起動" in boxes and "トレイに自動起動" in boxes or not gui.HAS_TRAY
+        # nothing is typed in there yet, so that's only an example
+        entry = manager.settings._proxy
+        assert entry.get() == '' and not settings.proxy
+        entry._focus_in(None)
+        entry.insert("end", "localhost:8080")
+        assert gui.proxy_validate(entry, settings) and str(settings.proxy) == "http://localhost:8080"
+        texts = [str(label.cget("text")) for label in find_all(page, "TLabel")]
+        assert "DevilXD" in texts and "この版 (非公式)：" in texts
+        button = manager.help._invalidate_button
+        assert button.winfo_ismapped() and button.instate(["disabled"])
+
+    run(check)
+
+
+def test_scrolling_does_not_choose_another_language(run):
+    async def check(manager: gui.GUIManager) -> None:
+        page = manager.tabs._pages[SETTINGS][0]
+        manager._root.geometry("{}x{}".format(*manager._root.minsize()))
+        show(manager, SETTINGS)
+        canvas, box = page.winfo_children()[0], find_all(page, "TCombobox")[0]
+        assert canvas.yview()[1] < 1
+        box.event_generate("<MouseWheel>", delta=-120)
+        settle(manager._root)
+        assert canvas.yview()[0] > 0 and box.get() == "日本語" == manager._twitch.settings.language
+        # it's still possible to do that on purpose
+        box.set("English")
+        box.event_generate("<<ComboboxSelected>>")
+        assert manager._twitch.settings.language == "English"
+
+    run(check)
+
+
+def test_no_page_for_help(run):
+    async def check(manager: gui.GUIManager) -> None:
+        assert _("gui", "tabs", "help") not in [entry[1] for entry in manager.tabs._pages]
+
+    run(check)
+
+
+@windows_only
+@pytest.mark.parametrize("light", [False, True])
+def test_tray_icons_fit_the_taskbar(run, monkeypatch, light):
+    import window
+    monkeypatch.setattr(window, "has_light_taskbar", lambda: light)
+
+    async def check(manager: gui.GUIManager) -> None:
+        colors = look.LIGHT["rust"] if light else shapes.LOGO_COLORS[0][0]
+        image = manager.tray._icon_images["active"].convert("RGBA")
+        assert image.getpixel((image.width // 2, 3))[:3] == tuple(int(colors[i:i + 2], 16) for i in (1, 3, 5))
+
+    run(check)
+
+
+def test_smallest_size(run):
+    """Everything has enough space, even with long texts."""
+    async def check(manager: gui.GUIManager) -> None:
+        root = manager._root
+        root.geometry("{}x{}".format(*root.minsize()))
+        manager.status.update(f"{'w' * 25} を視聴中")
+        manager.display_drop(make_campaign("A rather long name for a campaign").drops[1], countdown=False)
+        for number in range(len(manager.tabs._pages)):
+            show(manager, number)
+            page = manager.tabs._pages[number][0]
+            for button in find_all(page, "TButton"):
+                if button.winfo_ismapped():
+                    assert button.winfo_width() >= button.winfo_reqwidth(), button.cget("text")
+                    right = button.winfo_rootx() + button.winfo_width()
+                    assert right <= root.winfo_rootx() + root.winfo_width(), button.cget("text")
+
+    run(check)
+
+
+def test_original_widgets_are_never_shown(run):
+    async def check(manager: gui.GUIManager) -> None:
+        spare = next(child for child in manager._root.winfo_children() if child.winfo_children() and not child.winfo_manager())
+        for number in range(len(manager.tabs._pages)):
+            show(manager, number)
+            assert not spare.winfo_ismapped()
+
+    run(check)
+
+
+def test_icon_script_is_found():
+    # it's what test_icon_files_are_up_to_date imports, and not the folder with the same name
+    import icons
+    assert Path(icons.__file__).name == "icons.py"

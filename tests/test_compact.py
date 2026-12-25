@@ -55,12 +55,18 @@ def make_drop(name: str = "Rust Hoodie", *, current: int = 64, required: int = 1
         total_drops=4,
         remaining_minutes=300,
     )
-    return SimpleNamespace(
+    drop = SimpleNamespace(
         campaign=campaign,
         progress=current / required,
+        current_minutes=current,
+        required_minutes=required,
         remaining_minutes=required - current,
+        is_claimed=False,
+        can_claim=False,
         rewards_text=lambda: name,
     )
+    campaign.drops = [drop]
+    return drop
 
 
 class FakeTaskbarList:

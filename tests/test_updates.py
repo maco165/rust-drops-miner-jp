@@ -269,7 +269,7 @@ def test_status_bar(monkeypatch):
 
     async def main() -> None:
         settings = MagicMock(
-            tray=False, dark_mode=False, language="日本語", proxy=URL(), logging_level=40
+            tray=False, dark_mode=False, compact=False, language="日本語", proxy=URL(), logging_level=40
         )
         manager = gui.GUIManager(MagicMock(settings=settings))
         root, status = manager._root, manager.status
@@ -284,14 +284,13 @@ def test_status_bar(monkeypatch):
             assert (root.winfo_reqwidth(), root.winfo_reqheight()) == size
             label = status._version
             frame = label.master
-            assert label.winfo_x() + label.winfo_width() > frame.winfo_width() - 10
-            assert status._label.winfo_x() < 10
+            assert label.winfo_x() + label.winfo_width() > frame.winfo_width() - 20
             label.event_generate("<ButtonRelease-1>")
             assert opened == [TAG_URL]
             status.set_version("最新の版です")
             label.event_generate("<ButtonRelease-1>")
             assert opened == [TAG_URL]
-            assert status._label.cget("text") == "左の表示"
+            assert status.text == status._line.rows[0].text == "左の表示"
             shown = texts(root)
             assert shown[shown.index("元のツールの版：") + 1] == __version__
         finally:
