@@ -525,8 +525,12 @@ class SettingsPage(gui.SettingsPanel):
                 value = str(key.get(self.AUTOSTART_NAME)[1])
             except gui.ValueNotFound:
                 return
-            if (match := re.match(r'"([^"]+)"', value)) is not None:
-                path = Path(match[1])
+            # the source version is started in another way, and that one is none of the business of this one
+            if (match := re.match(r'"([^"]+\.exe)"', value, re.IGNORECASE)) is None:
+                return
+            path = Path(match[1])
+            # it could also be a place that can't be looked at
+            with suppress(OSError):
                 # a drive that isn't there right now could come back
                 if Path(path.anchor).exists() and not path.exists():
                     key.delete(self.AUTOSTART_NAME)

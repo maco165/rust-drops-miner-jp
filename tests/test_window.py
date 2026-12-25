@@ -1129,13 +1129,21 @@ def test_old_autostart_is_forgotten(run, monkeypatch, tmp_path):
         settings = manager.settings
         monkeypatch.setattr(gui, "RegistryKey", Key)
         for value, stays in (
-            (f'"{here}" --tray', True), (f'"{gone}" --tray', False), (f'"{missing_drive}"', True), ("something", True)
+            (f'"{here}" --tray', True), (f'"{gone}" --tray', False), (f'"{missing_drive}"', True), ("something", True),
+            # that's what the source version writes in there, and it works without the ending
+            (f'"{tmp_path / "pythonw"}" -E "{tmp_path / "main.py"}" ', True),
         ):
             values[settings.AUTOSTART_NAME] = value
             settings._forget_old_autostart()
             assert (settings.AUTOSTART_NAME in values) == stays, value
         values.clear()
         settings._forget_old_autostart()
+        # it's a place that can't be looked at
+        values[settings.AUTOSTART_NAME] = f'"{gone}"'
+        monkeypatch.setattr(Path, "exists", MagicMock(side_effect=PermissionError))
+        settings._forget_old_autostart()
+        monkeypatch.undo()
+        assert values
 
     run(check)
 
