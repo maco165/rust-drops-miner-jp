@@ -8,6 +8,7 @@ import sys
 import asyncio
 import tkinter as tk
 from tkinter import ttk
+from pathlib import Path
 from functools import partial
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -19,7 +20,7 @@ from PIL.ImageTk import PhotoImage
 import gui
 import shortcut
 from translate import _
-from constants import State
+from constants import IS_PACKAGED, State
 from version import JP_VERSION, __version__
 from texts import (
     CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_SIGN_OUT, TWITCH_SIGN_OUT_PROBLEM
@@ -421,6 +422,8 @@ class SettingsPage(gui.SettingsPanel):
             self.kick = Section(everything, "Kick")
 
         section = Section(everything, "起動と表示")
+        if sys.platform == "win32" and IS_PACKAGED:
+            self._forget_old_autostart()
         option = section.add("自動起動", "パソコンにサインインしたとき、自動で始めます。")
         ways = AUTOSTART_WAYS if gui.HAS_TRAY else AUTOSTART_WAYS[:2]
         self._autostart = option.put(Segments(option, "Plate", ways, self._set_autostart))
@@ -508,6 +511,19 @@ class SettingsPage(gui.SettingsPanel):
             # what's connected already still goes through the old one
             self._manager._twitch.change_state(State.RESTART)
         return valid
+
+    def _forget_old_autostart(self) -> None:
+        """If the application was moved, somebody else could put another one to where it has been."""
+        with gui.RegistryKey(self.AUTOSTART_KEY) as key:
+            try:
+                value = str(key.get(self.AUTOSTART_NAME)[1])
+            except gui.ValueNotFound:
+                return
+            if (match := re.match(r'"([^"]+)"', value)) is not None:
+                path = Path(match[1])
+                # a drive that isn't there right now could come back
+                if Path(path.anchor).exists() and not path.exists():
+                    key.delete(self.AUTOSTART_NAME)
 
     def _set_autostart(self) -> None:
         way = self._autostart.index

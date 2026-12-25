@@ -1067,6 +1067,46 @@ def test_signing_out_of_twitch(run, monkeypatch):
     run(check)
 
 
+@windows_only
+def test_old_autostart_is_forgotten(run, monkeypatch, tmp_path):
+    here, gone = tmp_path / "here.exe", tmp_path / "gone.exe"
+    here.touch()
+    missing_drive = next(f"{letter}:\\app.exe" for letter in "ZYXWVU" if not Path(f"{letter}:\\").exists())
+    values: dict[str, str] = {}
+
+    class Key:
+        def __init__(self, path: str) -> None:
+            assert path.endswith("/Run")
+
+        def __enter__(self) -> Key:
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def get(self, name: str) -> tuple[None, str]:
+            if name not in values:
+                raise gui.ValueNotFound
+            return None, values[name]
+
+        def delete(self, name: str) -> None:
+            del values[name]
+
+    async def check(manager: gui.GUIManager) -> None:
+        settings = manager.settings
+        monkeypatch.setattr(gui, "RegistryKey", Key)
+        for value, stays in (
+            (f'"{here}" --tray', True), (f'"{gone}" --tray', False), (f'"{missing_drive}"', True), ("something", True)
+        ):
+            values[settings.AUTOSTART_NAME] = value
+            settings._forget_old_autostart()
+            assert (settings.AUTOSTART_NAME in values) == stays, value
+        values.clear()
+        settings._forget_old_autostart()
+
+    run(check)
+
+
 def test_reloading_is_for_both(run):
     async def check(manager: gui.GUIManager) -> None:
         loaded: list[str] = []
