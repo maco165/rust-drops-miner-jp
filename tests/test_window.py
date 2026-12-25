@@ -968,31 +968,18 @@ def test_keyboard_only_stops_at_what_can_be_used(run):
     run(check)
 
 
-def test_choosing_a_language(run):
+def test_wheel_is_for_the_page(run):
+    """It doesn't change what's under the mouse."""
     async def check(manager: gui.GUIManager) -> None:
-        settings, languages = manager._twitch.settings, manager.settings.languages
         root, canvas = manager._root, manager.tabs._pages[SETTINGS][0].winfo_children()[0]
         root.geometry("{}x{}".format(*root.minsize()))
         show(manager, SETTINGS)
-        height = canvas._height
-        assert languages.button.cget("text") == "日本語" == settings.language and not languages.winfo_ismapped()
-        assert set(languages.buttons) == set(_.languages)
-        languages.button.invoke()
-        settle(root)
-        # they're on the page, and everything below them moves down
-        assert languages.winfo_ismapped() and canvas._height > height + 100
-        assert [name for name, button in languages.buttons.items() if button.instate(["selected"])] == ["日本語"]
-        # the wheel is for the page, and not for what's under the mouse
-        for widget in (languages.button, languages.buttons["Deutsch"], manager.settings._autostart):
+        for widget in (manager.settings._autostart, manager.settings._proxy):
             before = canvas.canvasy(0)
             widget.event_generate("<MouseWheel>", delta=-120)
             settle(root)
             assert canvas.canvasy(0) > before
-        assert settings.language == "日本語" and manager.settings._autostart.index == 0
-        languages.buttons["English"].invoke()
-        settle(root)
-        assert settings.language == "English" == languages.button.cget("text") and not languages.winfo_ismapped()
-        assert canvas._height == height
+        assert manager.settings._autostart.index == 0
 
     run(check)
 

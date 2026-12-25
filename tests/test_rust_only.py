@@ -8,6 +8,7 @@ import os
 import sys
 import json
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
@@ -16,7 +17,9 @@ import pytest
 
 import gui
 import twitch
+import updates
 import settings as settings_module
+from texts import LANGUAGE
 from translate import _
 from settings import Settings
 from constants import State
@@ -143,14 +146,15 @@ class FakeTwitch:
         asyncio.run(asyncio.wait_for(main(), timeout=10))
 
 
-def test_first_run_is_japanese(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings_module, "SETTINGS_PATH", tmp_path / "settings.json")
-    language = Settings(SimpleNamespace()).language
-    _.set_language(language)
+def test_it_is_always_japanese():
+    _.set_language(LANGUAGE)
     try:
         assert _("gui", "tabs", "settings") == "設定"
     finally:
         _.set_language("English")
+    # main.py can't be started here. It doesn't matter what an older version has saved.
+    source = Path(updates.__file__).parents[1].joinpath("main.py").read_text(encoding="utf8")
+    assert "_.set_language(LANGUAGE)" in source and "settings.language" not in source
 
 
 def test_only_rust_is_fetched_mined_and_claimed(settings, monkeypatch):

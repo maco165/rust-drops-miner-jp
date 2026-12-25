@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
-from functools import partial
 from tkinter import messagebox, ttk
 from tkinter.font import Font, nametofont
 from dataclasses import dataclass, field
@@ -886,50 +885,6 @@ class Segments(Painted):
         if index != self._hovered:
             self._hovered = index
             self.plan()
-
-
-class Choices(ttk.Frame):
-    """
-    For when there are too many texts to show them all the time. They unfold below the setting that they belong to,
-    and everything after that makes some space for them.
-    """
-    COLUMNS = 5
-
-    def __init__(
-        self, option: Option, values: abc.Iterable[str], chosen: str, command: abc.Callable[[str], Any]
-    ) -> None:
-        super().__init__(option, style="Plate.TFrame", padding=(0, 8, 0, 4))
-        self._look = look = get_look(option)
-        self._command = command
-        self.button = option.put(look.button(option, "Plate", chosen, icon="down", command=self.toggle))
-        self.button.config(compound="right", padding=(16, 0, 10, 0))
-        self.buttons: dict[str, ttk.Button] = {}
-        for index, value in enumerate(values):
-            self.buttons[value] = button = look.button(
-                self, "Plate", value, kind="Nav", command=partial(self._choose, value)
-            )
-            button.grid(column=index % self.COLUMNS, row=index // self.COLUMNS, sticky="ew", pady=2)
-        for column in range(self.COLUMNS):
-            self.columnconfigure(column, weight=1, uniform="choice")
-        self._show(chosen)
-        self.grid(column=0, row=2, columnspan=2, sticky="ew")
-        self.grid_remove()
-
-    def toggle(self) -> None:
-        unfolded = not self.winfo_manager()
-        set_shown(self, unfolded)
-        self._look.set_icon(self.button, "fold" if unfolded else "down")
-        self.button.config(compound="right")
-
-    def _show(self, chosen: str) -> None:
-        self.button.config(text=chosen)
-        for value, button in self.buttons.items():
-            button.state(["selected" if value == chosen else "!selected"])
-
-    def _choose(self, value: str) -> None:
-        self._show(value)
-        self.toggle()
-        self._command(value)
 
 
 class Account(Option):

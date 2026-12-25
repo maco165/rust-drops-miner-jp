@@ -18,9 +18,7 @@ from translate import _
 from constants import State
 from version import JP_VERSION, __version__
 from texts import CLAIM_URL, KICK_SIGN_OUT, KICK_WARNING, OPEN_CLAIM_PAGE, TWITCH_SIGN_OUT
-from widgets import (
-    GAP, Account, Choices, LongLabel, Scroll, Section, Segments, ShortLabel, on_wheel, set_shown
-)
+from widgets import GAP, Account, LongLabel, Scroll, Section, Segments, ShortLabel, on_wheel, set_shown
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -413,9 +411,6 @@ class SettingsPage(gui.SettingsPanel):
         section.add_switch(
             _name("general", "dark_mode"), "画面を暗い色にします。", self._vars["dark_mode"], self.update_dark_mode
         )
-        self.languages = Choices(
-            section.add("言語", RESTART), _.languages, self._vars["language"].get(), self._set_language
-        )
 
         section = Section(everything, "お知らせ")
         if gui.HAS_TRAY:
@@ -454,9 +449,6 @@ class SettingsPage(gui.SettingsPanel):
         """A switch that's named after the setting it changes"""
         variable = tk.IntVar(section, int(getattr(self._settings, name)))
         section.add_switch(title, text, variable, partial(self.update_option, name, variable))
-
-    def _set_language(self, language: str) -> None:
-        self._settings.language = language
 
     def _set_autostart(self) -> None:
         way = self._autostart.index

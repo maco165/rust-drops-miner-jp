@@ -33,6 +33,7 @@ if __name__ == "__main__":
 
     from translate import _
     from twitch import Twitch
+    from texts import LANGUAGE
     from settings import Settings
     from consent import confirm_risk
     from taskbar import set_app_id
@@ -155,11 +156,11 @@ if __name__ == "__main__":
 
     # client run
     async def main():
-        # set language
+        # it's always the same one, even if an older version has saved another choice
         try:
-            _.set_language(settings.language)
+            _.set_language(LANGUAGE)
         except ValueError:
-            # this language doesn't exist - stick to English
+            # its file is missing - stick to English
             pass
 
         # handle logging stuff

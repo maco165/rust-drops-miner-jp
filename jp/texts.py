@@ -6,6 +6,8 @@ from __future__ import annotations
 from datetime import datetime
 
 
+# what this build has added is only there in Japanese, and half of a translation is worse than none
+LANGUAGE = "日本語"
 NOTHING = "進めている報酬はありません"
 FINISHED = "全部見終わりました"
 ALL_CLAIMED = "いまある報酬は、全部受け取りました。新しい報酬が出たら、自動で始めます。"
